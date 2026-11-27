@@ -136,7 +136,7 @@ function Home({ info, go }: { info: Info; go: (v: View) => void }) {
         <div className="flex items-center gap-3 rounded-[14px] bg-[#e3f5f9] px-3.5 py-3 text-[14px] text-[#04262e]">
           <span className="text-[22px]">🚚</span>
           <div>
-            <b className="block capitalize">Prochaine collecte : {dayLabel(next.date)}</b>
+            <b className="block">Prochaine collecte : {dayLabel(next.date)}</b>
             {next.time ? <span>vers {hm(next.time)}</span> : <span>horaire à confirmer par l&apos;antenne</span>}
           </div>
         </div>
