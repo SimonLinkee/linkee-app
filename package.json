@@ -19,6 +19,7 @@
     "qrcode": "^1.5.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "unpdf": "^2.2.3",
     "web-push": "^4.0.0"
   },
   "devDependencies": {

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCity } from "@/components/admin/CityContext";
 import { isSuper } from "@/lib/roles";
 import { openDocument } from "@/lib/documents";
+import { cerfaDatePart, cerfaFileName, readOrderNumber } from "@/lib/cerfaName";
 import { CERFA_STATUS_LABEL, CERFA_STATUS_STYLE, cerfaAutoSendOf, cerfaDefaultRecipient, cerfaRecipients, cerfaTargets, defaultCerfaMessage, fmtEuro, fmtLongDate, areEmails, openCerfa, type CerfaMailRow, type CerfaRecipient, type CerfaStatus } from "@/lib/cerfa";
 
 type Rel<T> = T | T[] | null;
@@ -85,6 +86,8 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   const [mails, setMails] = useState<CerfaMailRow[]>([]);
   const [mailDlg, setMailDlg] = useState<{ row: Row; to: string; custom: boolean; message: string; options: CerfaRecipient[]; busy: boolean; error: string | null } | null>(null);
   const [cityNames, setCityNames] = useState<Record<string, string>>({});
+  // téléversement d'un Cerfa : le numéro d'ordre est lu dans le PDF, la date vient des collectes choisies par le partenaire
+  const [issueDlg, setIssueDlg] = useState<{ row: Row; file: File; orderNo: string; detected: boolean; dates: string[]; datesError: boolean; day: string; dupe: string | null; busy: boolean } | null>(null);
   const uploadFor = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const lateBox = useRef<HTMLDivElement>(null);
@@ -148,18 +151,46 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
     apply(await fetchRows());
   }
 
-  async function issue(row: Row, file: File) {
+  /** Étape 1 : on lit le numéro d'ordre dans le PDF et on récupère les dates de collecte, puis la comptabilité confirme. */
+  async function prepareIssue(row: Row, file: File) {
     if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return setMsg({ ok: false, text: "Le Cerfa doit être un fichier PDF." });
     if (file.size > 15 * 1024 * 1024) return setMsg({ ok: false, text: "Fichier trop lourd (15 Mo maximum)." });
     setBusyId(row.id);
     setMsg(null);
-    const path = `${row.partner_id}/${row.id}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const [orderNo, datesRes] = await Promise.all([readOrderNumber(file), supabase.rpc("cerfa_request_dates", { p_id: row.id })]);
+    setBusyId(null);
+    setIssueDlg({
+      row, file, orderNo: orderNo ?? "", detected: !!orderNo,
+      dates: datesRes.error ? [] : ((datesRes.data ?? []) as string[]), datesError: !!datesRes.error,
+      day: new Date().toISOString().slice(0, 10), dupe: null, busy: false,
+    });
+  }
+  /** Étape 2 : après confirmation. Un numéro déjà utilisé par un autre Cerfa est signalé une fois (on peut insister). */
+  async function confirmIssue() {
+    const d = issueDlg;
+    if (!d) return;
+    const dp = cerfaDatePart(d.dates, d.day);
+    const name = cerfaFileName(d.orderNo, dp.part);
+    if (d.dupe === null) {
+      setIssueDlg({ ...d, busy: true });
+      const { data } = await supabase.from("cerfa_requests").select("id,partners(name)").neq("id", d.row.id).ilike("cerfa_name", `Cerfa_N${d.orderNo.trim()}\\_%`).limit(1);
+      const other = (data ?? [])[0] as { partners: Rel<{ name: string }> } | undefined;
+      if (other) return setIssueDlg({ ...d, busy: false, dupe: first(other.partners)?.name ?? "un autre partenaire" });
+    }
+    setIssueDlg(null);
+    await issue(d.row, d.file, name);
+  }
+
+  async function issue(row: Row, file: File, name: string) {
+    setBusyId(row.id);
+    setMsg(null);
+    const path = `${row.partner_id}/${row.id}-${name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
     const up = await supabase.storage.from("cerfa").upload(path, file, { contentType: "application/pdf" });
     if (up.error) {
       setBusyId(null);
       return setMsg({ ok: false, text: "Envoi du fichier impossible : " + up.error.message });
     }
-    const { error } = await supabase.rpc("issue_cerfa_request", { p_id: row.id, p_path: path, p_name: file.name });
+    const { error } = await supabase.rpc("issue_cerfa_request", { p_id: row.id, p_path: path, p_name: name });
     setBusyId(null);
     if (error) {
       await supabase.storage.from("cerfa").remove([path]);
@@ -311,9 +342,63 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
           const f = e.target.files?.[0];
           e.target.value = "";
           const row = rows.find((r) => r.id === uploadFor.current);
-          if (f && row) issue(row, f);
+          if (f && row) void prepareIssue(row, f);
         }}
       />
+
+      {issueDlg && (() => {
+        const d = issueDlg;
+        const dp = cerfaDatePart(d.dates, d.day);
+        const okNo = /^[0-9A-Za-z-]{3,20}$/.test(d.orderNo.trim());
+        const fmtD = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR");
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,10,30,0.45)] p-4" onClick={() => !d.busy && setIssueDlg(null)}>
+            <div role="dialog" aria-modal="true" className="max-h-[92vh] w-full max-w-[540px] overflow-auto rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-[var(--shadow)]" onClick={(e) => e.stopPropagation()}>
+              <h3 className="font-display text-[21px] font-black text-[var(--navy)]">Émettre le Cerfa</h3>
+              <p className="mb-3 text-[12.5px] text-[var(--slate)]">{first(d.row.partners)?.name ?? "Partenaire"} · {fmtEuro(d.row.total_value)} · fichier « {d.file.name} »</p>
+
+              <label className="mb-1 block text-[11.5px] font-semibold text-[var(--slate)]">N° d&apos;ordre du reçu</label>
+              <input
+                value={d.orderNo}
+                onChange={(e) => setIssueDlg({ ...d, orderNo: e.target.value, dupe: null })}
+                inputMode="numeric"
+                placeholder="Ex. 20260285"
+                className="w-full rounded-[11px] border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 font-display text-[18px] font-black text-[var(--navy)] outline-none focus:border-[var(--turquoise)]"
+              />
+              <p className={`mt-1 text-[11.5px] font-semibold ${d.detected ? "text-[var(--good)]" : "text-[var(--critical)]"}`}>
+                {d.detected ? "✓ Lu dans le PDF : vérifie qu'il correspond bien au reçu." : "Numéro introuvable dans le PDF (fichier scanné ou autre modèle) : tape-le ici."}
+              </p>
+
+              <label className="mt-3.5 mb-1 block text-[11.5px] font-semibold text-[var(--slate)]">Date de collecte</label>
+              {d.dates.length > 0 ? (
+                <p className="rounded-[11px] bg-[var(--input-bg)] px-3 py-2 text-[13px] font-semibold text-[var(--navy)]">
+                  {d.dates.length === 1 ? fmtD(d.dates[0]) : `du ${fmtD(d.dates[0])} au ${fmtD(d.dates[d.dates.length - 1])} (${d.dates.length} collectes)`}
+                  <span className="block text-[11.5px] font-normal text-[var(--slate)]">Choisie par le partenaire dans l&apos;app.</span>
+                </p>
+              ) : (
+                <>
+                  <input type="date" value={d.day} onChange={(e) => setIssueDlg({ ...d, day: e.target.value || d.day })} className="w-full rounded-[11px] border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-[13px] text-[var(--navy)] outline-none focus:border-[var(--turquoise)]" />
+                  <p className="mt-1 text-[11.5px] font-semibold text-[var(--warn)]">
+                    {d.datesError ? "Dates de collecte indisponibles (migration 091 à exécuter) : " : "Le partenaire n'a rattaché aucune collecte à cette demande : "}date à renseigner (par défaut, aujourd&apos;hui).
+                  </p>
+                </>
+              )}
+
+              <div className="mt-4 rounded-[11px] border border-dashed border-[var(--border)] px-3 py-2 text-[12.5px] text-[var(--slate)]">
+                Nom du fichier : <strong className="break-all text-[var(--navy)]">{okNo ? cerfaFileName(d.orderNo, dp.part) : "—"}</strong>
+              </div>
+              {d.dupe && <div className="mt-2 rounded-lg bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--warn)]">Un Cerfa de « {d.dupe} » porte déjà ce numéro d&apos;ordre. Vérifie le fichier avant d&apos;émettre.</div>}
+
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" disabled={d.busy} onClick={() => setIssueDlg(null)} className="rounded-[40px] border-[1.5px] border-[var(--border)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--slate)]">Annuler</button>
+                <button type="button" disabled={d.busy || !okNo} onClick={confirmIssue} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--panel-fg)] disabled:opacity-50">
+                  {d.busy ? "Vérification…" : d.dupe ? "Émettre quand même" : "Émettre le Cerfa"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {mailDlg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,10,30,0.45)] p-4" onClick={() => !mailDlg.busy && setMailDlg(null)}>
