@@ -754,6 +754,7 @@ export default function JourneePage() {
   const [endedAt, setEndedAt] = useState<string | null>(null); // "HH:MM" the day was closed
   const [toast, setToast] = useState<string | null>(null);
   const [weekOpen, setWeekOpen] = useState<number | null>(null);
+  const [weekOffset, setWeekOffset] = useState(0); // 0 = cette semaine, 1 = la semaine prochaine (consultation)
   const [truckPaths, setTruckPaths] = useState<(string | null)[]>(TRUCK_SLOTS.map(() => null));
   const [truckPreviews, setTruckPreviews] = useState<(string | null)[]>(TRUCK_SLOTS.map(() => null));
   const [truckBusy, setTruckBusy] = useState<number | null>(null);
@@ -811,21 +812,33 @@ export default function JourneePage() {
     d.setDate(d.getDate() - MAX_BACK_DAYS);
     return isoDate(d);
   })();
+  const MAX_AHEAD_DAYS = 10; // le logisticien peut aussi regarder jusqu'à 10 jours en avant (consultation seule)
+  const maxIso = (() => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + MAX_AHEAD_DAYS);
+    return isoDate(d);
+  })();
   const [dayIso, setDayIso] = useState(todayIso);
   const iso = dayIso;
   const isPast = iso < todayIso; // jour passé : on peut saisir les arrêts sans « démarrer la journée »
+  const isFuture = iso > todayIso; // jour à venir : on voit la tournée prévue, sans rien pouvoir saisir
   const today = new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   function shiftDay(delta: number) {
     const d = new Date(iso + "T12:00:00");
     d.setDate(d.getDate() + delta);
     const next = isoDate(d);
-    if (next < minIso || next > todayIso) return;
+    if (next < minIso || next > maxIso) return;
     setDayIso(next);
   }
 
+  const thisMonday = (() => {
+    const m = new Date(now);
+    m.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    return m;
+  })();
   const week = (() => {
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    const monday = new Date(thisMonday);
+    monday.setDate(thisMonday.getDate() + 7 * weekOffset);
     const names = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
     return names
       .map((dow, k) => {
@@ -952,7 +965,7 @@ export default function JourneePage() {
       const monday = new Date(now);
       monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
       const sunday = new Date(monday);
-      sunday.setDate(monday.getDate() + 6);
+      sunday.setDate(monday.getDate() + 13); // cette semaine + la suivante (onglet Semaine)
       supabase.from("category_baremes").select(BAREME_SELECT).then(({ data }) => setBaremes(((data ?? []) as unknown as Bareme[]).map((b) => ({ ...b, unit_price: Number(b.unit_price), unit_weight_kg: b.unit_weight_kg == null ? null : Number(b.unit_weight_kg) }))));
       supabase.from("partner_subcategories").select(SUBCAT_SELECT).limit(2000).then(({ data }) => setSubList(((data ?? []) as unknown as SubCat[]).map((x) => ({ ...x, unit_price: x.unit_price == null ? null : Number(x.unit_price), unit_weight_kg: x.unit_weight_kg == null ? null : Number(x.unit_weight_kg) }))));
       const [prof, col, tpl, ovr, stock, veh, ses, wk] = await Promise.all([
@@ -963,7 +976,7 @@ export default function JourneePage() {
           .eq("scheduled_date", iso)
           .eq("source", "planning")
           .order("sort_order"),
-        supabase.from("checklist_templates").select("items").eq("weekday", dbWeekday(now)).maybeSingle(),
+        supabase.from("checklist_templates").select("items").eq("weekday", dbWeekday(new Date(iso + "T12:00:00"))).maybeSingle(),
         supabase.from("checklist_overrides").select("items").eq("day", iso).maybeSingle(),
         supabase.from("stock_items").select("id,name,category,colis,upc,grammage").gt("colis", 0).order("name"),
         supabase.from("vehicles").select("id,name,plate,fiche").limit(1).maybeSingle(),
@@ -1465,8 +1478,8 @@ export default function JourneePage() {
           <div className="mt-[3px] flex items-center gap-1.5 text-[12.5px] text-[var(--slate)]">
             <button type="button" aria-label="Jour précédent" disabled={iso <= minIso} onClick={() => shiftDay(-1)} className="flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[16px] font-bold text-[var(--navy)] disabled:opacity-30">‹</button>
             <span className="min-w-[132px] text-center capitalize">{today}</span>
-            <button type="button" aria-label="Jour suivant" disabled={iso >= todayIso} onClick={() => shiftDay(1)} className="flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[16px] font-bold text-[var(--navy)] disabled:opacity-30">›</button>
-            {isPast && (
+            <button type="button" aria-label="Jour suivant" disabled={iso >= maxIso} onClick={() => shiftDay(1)} className="flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[16px] font-bold text-[var(--navy)] disabled:opacity-30">›</button>
+            {iso !== todayIso && (
               <button type="button" onClick={() => setDayIso(todayIso)} className="ml-1 rounded-[40px] bg-[var(--navy-deep)] px-3 py-1.5 text-[11.5px] font-bold text-[var(--panel-fg)]">
                 Aujourd&apos;hui
               </button>
@@ -1551,6 +1564,12 @@ export default function JourneePage() {
             </div>
           )}
 
+          {isFuture && (
+            <div className="mb-4 rounded-2xl border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-4 py-3 text-[13px] font-semibold text-[var(--navy)]">
+              Journée à venir — tu vois la tournée prévue, en consultation seule. Les saisies se font le jour même (tu peux regarder jusqu&apos;à {MAX_AHEAD_DAYS} jours en avant).
+            </div>
+          )}
+
           {dayState === "closed" && !isPast && (
             <div className="mb-4 flex items-start gap-2.5 rounded-2xl bg-[var(--good-bg)] px-4 py-3.5 text-[13px] font-semibold text-[var(--good)]">
               <CheckIcon className="mt-px h-[18px] w-[18px] flex-none" />
@@ -1562,7 +1581,7 @@ export default function JourneePage() {
 
           {loading && <div className="py-6 text-center text-[13px] text-[var(--slate)]">Chargement de ta journée…</div>}
 
-          {!loading && dayState === "idle" && !isPast && allChecks.length > 0 && (
+          {!loading && dayState === "idle" && !isPast && !isFuture && allChecks.length > 0 && (
             <div className="mb-[14px] rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-[18px] shadow-[var(--shadow)]">
               <span className="mb-2 inline-block rounded-[40px] bg-[var(--good-bg)] px-2.5 py-1 text-[10.5px] font-bold tracking-[0.03em] text-[var(--good)] uppercase">À faire avant de commencer</span>
               <h3 className="mb-2 font-display text-[17px] font-extrabold">Checklist de départ</h3>
@@ -1601,7 +1620,7 @@ export default function JourneePage() {
             </div>
           )}
 
-          {dayState !== "closed" && !isPast && (
+          {dayState !== "closed" && !isPast && !isFuture && (
             <div className="mb-[18px] rounded-[20px] bg-[var(--navy-deep)] px-5 py-[18px] text-[var(--panel-fg)] shadow-[var(--shadow)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -1678,6 +1697,7 @@ export default function JourneePage() {
                       className={`flex items-center gap-3 ${isPause ? "" : "cursor-pointer"}`}
                       onClick={() => {
                         if (isPause) return;
+                        if (isFuture) return; // jour à venir : consultation seule
                         if (dayState !== "running" && !isPast) {
                           if (dayState === "idle") showToast("Démarrez votre journée pour saisir une collecte.");
                           return;
@@ -1750,7 +1770,7 @@ export default function JourneePage() {
                         {!isPause && !done && (dayState === "running" || isPast) && openIdx !== i && <div className="mt-1 text-[11.5px] font-bold text-[var(--turquoise)]">Touchez pour saisir cet arrêt</div>}
                       </span>
                       <span className={`rounded-[40px] px-[9px] py-[5px] text-[10.5px] font-bold tracking-[0.02em] whitespace-nowrap uppercase ${badgeCls}`}>{badge}</span>
-                      {!isPause && !done && (isPast || dayState !== "closed") && (
+                      {!isPause && !done && !isFuture && (isPast || dayState !== "closed") && (
                         <Icon className={`h-4 w-4 flex-none text-[var(--slate)] transition-transform ${openIdx === i ? "rotate-180" : ""}`} sw={2}><path d="M6 9 L12 15 L18 9" /></Icon>
                       )}
                     </div>
@@ -1827,6 +1847,16 @@ export default function JourneePage() {
 
       {view === "semaine" && (
         <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2 pb-1">
+            <button type="button" aria-label="Semaine précédente" disabled={weekOffset <= 0} onClick={() => { setWeekOffset(0); setWeekOpen(null); }} className="flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[16px] font-bold text-[var(--navy)] disabled:opacity-30">‹</button>
+            <div className="text-center">
+              <div className="text-[13.5px] font-bold text-[var(--navy)]">{weekOffset === 0 ? "Cette semaine" : "Semaine prochaine"}</div>
+              <div className="text-[11.5px] text-[var(--slate)]">
+                du {week[0].dom} {new Date(week[0].key + "T12:00:00").toLocaleDateString("fr-FR", { month: "long" })} au {new Date(new Date(week[0].key + "T12:00:00").getTime() + 6 * 86400000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}
+              </div>
+            </div>
+            <button type="button" aria-label="Semaine suivante" disabled={weekOffset >= 1} onClick={() => { setWeekOffset(1); setWeekOpen(null); }} className="flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[16px] font-bold text-[var(--navy)] disabled:opacity-30">›</button>
+          </div>
           {week.map((w, idx) => {
             const list = w.status === "today" ? todayWeekStops : w.stops;
             const expanded = weekOpen === idx;
@@ -1850,7 +1880,12 @@ export default function JourneePage() {
                 </div>
                 {expanded && (
                   <div className="-mt-px flex flex-col rounded-b-2xl border border-t-0 border-[var(--border)] bg-[var(--card)] px-4 pt-1.5 pb-3.5 shadow-[var(--shadow)]">
-                    <p className="mt-0.5 mb-2 text-[11px] text-[var(--slate)] italic">Lecture seule — clôturez la journée en cours pour déverrouiller cette tournée.</p>
+                    <p className="mt-0.5 mb-2 text-[11px] text-[var(--slate)] italic">{w.status === "upcoming" ? "Tournée à venir — lecture seule." : "Lecture seule — clôturez la journée en cours pour déverrouiller cette tournée."}</p>
+                    {w.key >= minIso && w.key <= maxIso && (
+                      <button type="button" onClick={() => { setDayIso(w.key); setView("jour"); }} className="mb-1.5 self-start rounded-[40px] bg-[var(--navy-deep)] px-3 py-1.5 text-[11.5px] font-bold text-[var(--panel-fg)]">
+                        Ouvrir cette journée
+                      </button>
+                    )}
                     {list.map((st, k) => (
                       <div key={k} className="flex items-center gap-3.5 border-t border-[var(--border)] py-[9px] text-[13px] text-[var(--slate)] first-of-type:border-t-0">
                         <span className="w-[42px] flex-none font-bold text-[var(--navy)] tabular-nums">{st.t}</span>
@@ -1880,7 +1915,7 @@ export default function JourneePage() {
           <div className="mb-3.5 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-[18px] shadow-[var(--shadow)]">
             <span className="mb-2 inline-block rounded-[40px] bg-[var(--good-bg)] px-2.5 py-1 text-[10.5px] font-bold tracking-[0.03em] text-[var(--good)] uppercase">Cette semaine</span>
             <h3 className="mb-1 font-display text-[17px] font-extrabold">État des lieux du lundi</h3>
-            <p className="mb-3.5 text-xs leading-[1.5] text-[var(--slate)]">Semaine du {week[0].dom} — à faire en début de semaine. Aucune photo n&apos;est requise le reste de la semaine.</p>
+            <p className="mb-3.5 text-xs leading-[1.5] text-[var(--slate)]">Semaine du {thisMonday.getDate()} — à faire en début de semaine. Aucune photo n&apos;est requise le reste de la semaine.</p>
             {truckDone ? (
               <div className="flex items-center gap-2.5 rounded-[14px] bg-[var(--good-bg)] px-[15px] py-[13px] text-[13px] font-semibold text-[var(--good)]">
                 <CheckIcon className="h-[18px] w-[18px] flex-none" />
