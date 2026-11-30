@@ -255,7 +255,7 @@ function StepBlock({ n, title, sub, children }: { n: number; title: string; sub?
 }
 
 /** Camera / gallery picker: thumbnails of the chosen photos + two big buttons (take a photo, or pick from the gallery). */
-function PhotoField({ previews, busy, onPick }: { previews: string[]; busy: boolean; onPick: (file: File) => void }) {
+function PhotoField({ previews, busy, onPick }: { previews: (string | null)[]; busy: boolean; onPick: (file: File) => void }) {
   const tile = `flex min-h-[56px] flex-1 cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-[var(--turquoise)] bg-[var(--input-bg)] px-3 py-3 text-center text-[14px] font-bold text-[var(--navy)] ${busy ? "opacity-50" : ""}`;
   const pick = (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -266,10 +266,16 @@ function PhotoField({ previews, busy, onPick }: { previews: string[]; busy: bool
     <div>
       {previews.length > 0 && (
         <div className="mb-2.5 flex flex-wrap gap-2">
-          {previews.map((src, k) => (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img key={k} src={src} alt="" className="h-16 w-16 flex-none rounded-xl object-cover" />
-          ))}
+          {previews.map((src, k) =>
+            src ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={k} src={src} alt="" className="h-16 w-16 flex-none rounded-xl object-cover" />
+            ) : (
+              <span key={k} className="flex h-16 w-16 flex-none items-center justify-center rounded-xl bg-[var(--good-bg)] text-[var(--good)]" title="Photo déjà envoyée">
+                <CheckIcon className="h-6 w-6" />
+              </span>
+            ),
+          )}
         </div>
       )}
       {busy ? (
@@ -308,17 +314,46 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
     const sc = subOf(r);
     return sc ? (kgFromQuantity(q, sc.unit, sc.unit_weight_kg) ?? 0) : q;
   };
-  const [photoPaths, setPhotoPaths] = useState<string[]>([]);
-  const [previews, setPreviews] = useState<string[]>([]);
+  // les photos déjà envoyées pour cet arrêt sont gardées sur le téléphone : si la page se recharge pendant la prise de photo
+  // (l'appareil photo peut vider la mémoire du navigateur), on les retrouve au lieu de redemander une photo
+  const stashKey = `linkee.photos.${s.id}`;
+  const [photoPaths, setPhotoPaths] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(stashKey) || "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [previews, setPreviews] = useState<(string | null)[]>(() => photoPaths.map(() => null)); // null = photo retrouvée, sans miniature
   const [photoBusy, setPhotoBusy] = useState(false);
   const photos = photoPaths.length;
+  useEffect(() => {
+    try {
+      if (photoPaths.length) window.localStorage.setItem(stashKey, JSON.stringify(photoPaths));
+      else window.localStorage.removeItem(stashKey);
+    } catch {
+      /* stockage indisponible : on continue sans */
+    }
+  }, [photoPaths, stashKey]);
+  function finish(r: StopResult, status: "collecte" | "annule") {
+    try {
+      window.localStorage.removeItem(stashKey);
+    } catch {
+      /* ignore */
+    }
+    onDone(r, status);
+  }
   async function addPhoto(file: File) {
     setPhotoBusy(true);
+    setErrCollecte("");
     const path = await onUpload(s.id, file);
     setPhotoBusy(false);
     if (path) {
       setPhotoPaths((p) => [...p, path]);
       setPreviews((p) => [...p, URL.createObjectURL(file)]);
+    } else {
+      setErrCollecte("La photo n'a pas pu être envoyée : réessayez, ou choisissez-la dans la Galerie.");
     }
   }
   // quantities planned by the admin are pre-filled (the logisticien can still adjust them)
@@ -343,16 +378,17 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
   const remaining = (srcId: string, it: ResultItem) => Math.max(0, Math.round((it.kg - usedKg(srcId, it)) * 100) / 100);
 
   function validateCollecte() {
+    if (photoBusy) return setErrCollecte("Une photo est en cours d'envoi : patientez quelques secondes, puis validez.");
     if (s.kind === "mission") {
-      onDone({ items: [], totalKg: 0, photos, photoPaths }, "collecte"); // rien à saisir, la photo est facultative
+      finish({ items: [], totalKg: 0, photos, photoPaths }, "collecte"); // rien à saisir, la photo est facultative
     } else if (s.kind === "dechetterie") {
       if (photos < 1) return setErrCollecte("Ajoutez une photo pour confirmer le passage.");
-      onDone({ items: [], totalKg: 0, photos, photoPaths }, "collecte");
+      finish({ items: [], totalKg: 0, photos, photoPaths }, "collecte");
     } else if (s.kind === "stock" && !s.stockIn) {
       const taken = (s.presetItems ?? []).filter((it) => (stockCounts[it.id] ?? 0) > 0);
       if (taken.length < 1 || photos < 1) return setErrCollecte("Indiquez au moins un produit pris en stock (nombre de colis) et ajoutez une photo.");
       const items: ResultItem[] = taken.map((it) => ({ name: it.name, denree: it.category || undefined, kg: Math.round(((stockCounts[it.id] ?? 0) * it.upc * it.grammage) / 10) / 100, stockId: it.id, colis: stockCounts[it.id] }));
-      onDone({ items, totalKg: Math.round(items.reduce((sum, it) => sum + it.kg, 0) * 100) / 100, photos, photoPaths }, "collecte");
+      finish({ items, totalKg: Math.round(items.reduce((sum, it) => sum + it.kg, 0) * 100) / 100, photos, photoPaths }, "collecte");
     } else if (s.kind === "dropoff" || s.kind === "stock") {
       const dropped: ResultItem[] = [];
       let bad = "";
@@ -367,7 +403,7 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
       });
       if (dropped.length < 1) return setErrCollecte("Touchez au moins un produit à laisser ici.");
       if (bad) return setErrCollecte(bad);
-      onDone({ items: dropped, totalKg: Math.round(dropped.reduce((sum, it) => sum + it.kg, 0) * 10) / 10, photos, photoPaths }, "collecte");
+      finish({ items: dropped, totalKg: Math.round(dropped.reduce((sum, it) => sum + it.kg, 0) * 10) / 10, photos, photoPaths }, "collecte");
     } else {
       const missingUnitWeight = rows.find((r) => r.denree && r.kg && subOf(r)?.unit === "unite" && !subOf(r)?.unit_weight_kg);
       if (missingUnitWeight) return setErrCollecte("Le poids d'une unité n'est pas défini pour cette sous-catégorie : demandez à l'admin de le renseigner, ou choisissez « Sans sous-catégorie ».");
@@ -383,7 +419,7 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
       if (rows.some((r) => (r.denree && !r.kg) || (!r.denree && r.kg))) return setErrCollecte("Pour chaque denrée, choisissez le type ET indiquez le poids.");
       if (items.length < 1) return setErrCollecte("Choisissez au moins un type de denrée et son poids (étape 1).");
       if (photos < 1) return setErrCollecte("Ajoutez une photo (étape 2).");
-      onDone({ items, totalKg: Math.round(items.reduce((sum, it) => sum + it.kg, 0) * 10) / 10, photos, photoPaths }, "collecte");
+      finish({ items, totalKg: Math.round(items.reduce((sum, it) => sum + it.kg, 0) * 10) / 10, photos, photoPaths }, "collecte");
     }
   }
 
@@ -632,7 +668,7 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
           {errAnnule && <div className="rounded-xl bg-[var(--critical-bg)] px-3.5 py-2.5 text-[12.5px] font-semibold text-[var(--critical)]">{errAnnule}</div>}
           <button
             type="button"
-            onClick={() => (motif.trim() ? onDone({ motif: motif.trim() }, "annule") : setErrAnnule("Le motif d'annulation est obligatoire."))}
+            onClick={() => (motif.trim() ? finish({ motif: motif.trim() }, "annule") : setErrAnnule("Le motif d'annulation est obligatoire."))}
             className="min-h-[56px] rounded-[40px] bg-[var(--critical)] px-4 py-3.5 font-display text-[16px] font-bold text-white"
           >
             Valider l&apos;annulation
