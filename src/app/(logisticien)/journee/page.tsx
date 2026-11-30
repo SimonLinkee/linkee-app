@@ -18,6 +18,7 @@ import { useMyPhoto } from "@/lib/profilePhoto";
 import { PASSAGE_ITEMS, PassageBadges, PassageIcon, type Passage } from "@/components/PassageIcons";
 import { IMPORTANCE_COLOR, ImportanceDots, deadlineInfo, type MissionStatus } from "@/components/MissionBits";
 import dynamic from "next/dynamic";
+import StockView from "@/components/logisticien/StockView";
 import type { MapPoint } from "@/components/RouteMap";
 
 const RouteMap = dynamic(() => import("@/components/RouteMap"), {
@@ -701,7 +702,7 @@ function toggle(set: Set<number>, k: number) {
 
 export default function JourneePage() {
   const router = useRouter();
-  const [view, setView] = useState<"jour" | "semaine" | "camion">("jour");
+  const [view, setView] = useState<"jour" | "semaine" | "camion" | "stock">("jour");
   const [dayState, setDayState] = useState<"idle" | "running" | "closed">("idle");
   const supabase = useMemo(() => createClient(), []);
   const [stops, setStops] = useState<Stop[]>([]);
@@ -1551,9 +1552,9 @@ export default function JourneePage() {
       )}
 
       <div className="mb-4 flex rounded-[40px] border border-[var(--border)] bg-[var(--input-bg)] p-[3px]">
-        {(["jour", "semaine", "camion"] as const).map((v) => (
+        {(["jour", "semaine", "camion", "stock"] as const).map((v) => (
           <button key={v} type="button" onClick={() => setView(v)} className={`flex-1 rounded-[40px] p-[9px] font-display text-[13.5px] font-bold ${view === v ? "bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "text-[var(--slate)]"}`}>
-            {v === "jour" ? "Jour" : v === "semaine" ? "Semaine" : "Camion"}
+            {v === "jour" ? "Jour" : v === "semaine" ? "Semaine" : v === "camion" ? "Camion" : "Stock"}
           </button>
         ))}
       </div>
@@ -1939,6 +1940,8 @@ export default function JourneePage() {
           })}
         </div>
       )}
+
+      {view === "stock" && <StockView cityId={cityId} onPlanned={() => setReloadTick((t) => t + 1)} />}
 
       {view === "camion" && (
         <div>

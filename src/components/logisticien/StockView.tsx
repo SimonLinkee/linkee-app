@@ -1,0 +1,238 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { STOCK_CATEGORIES } from "@/lib/stats";
+
+type Item = { id: string; name: string; category: string | null; grammage: number; colis: number; upc: number; kg: number };
+type Dest = { id: string | null; name: string };
+type OutLine = { uid: string; productId: string; colis: string };
+
+const OTHER = "Autre bénéficiaire / à préciser";
+const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const uid = () => Math.random().toString(36).slice(2, 9);
+const field = "h-[52px] w-full rounded-2xl border-2 border-[var(--border)] bg-[var(--input-bg)] px-4 text-[16px] font-medium text-[var(--navy)] outline-none focus:border-[var(--turquoise)]";
+const label = "mb-1.5 block text-[13px] font-bold text-[var(--navy)]";
+
+/** Onglet « Stock » de Ma journée : voir le stock, saisir une entrée (un produit à la fois) et planifier une sortie le jour de son choix. */
+export default function StockView({ cityId, onPlanned }: { cityId: string | null; onPlanned: () => void }) {
+  const supabase = useMemo(() => createClient(), []);
+  const [items, setItems] = useState<Item[]>([]);
+  const [dests, setDests] = useState<Dest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [mode, setMode] = useState<"" | "in" | "out">("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  // entrée
+  const [inName, setInName] = useState("");
+  const [inCat, setInCat] = useState(STOCK_CATEGORIES[0]);
+  const [inKg, setInKg] = useState("");
+  const [inFrom, setInFrom] = useState("");
+  // sortie
+  const [outDest, setOutDest] = useState("");
+  const [outDate, setOutDate] = useState(() => isoOf(new Date()));
+  const [outTime, setOutTime] = useState("");
+  const [lines, setLines] = useState<OutLine[]>([{ uid: uid(), productId: "", colis: "" }]);
+
+  const reload = useCallback(async () => {
+    if (!cityId) return;
+    const { data, error } = await supabase.from("stock_items").select("id,name,category,grammage,colis,upc,kg").eq("city_id", cityId).order("name");
+    if (error) setMsg("Stock illisible : " + error.message);
+    setItems(((data ?? []) as { id: string; name: string; category: string | null; grammage: number | string; colis: number; upc: number; kg: number | string }[]).map((r) => ({ ...r, grammage: Number(r.grammage), kg: Number(r.kg) })));
+  }, [supabase, cityId]);
+
+  useEffect(() => {
+    if (!cityId) return;
+    let cancelled = false;
+    (async () => {
+      const { data: bs } = await supabase.from("beneficiaries").select("id,name").eq("city_id", cityId).eq("active", true).is("deleted_at", null).order("name");
+      if (cancelled) return;
+      const d: Dest[] = [...((bs ?? []) as Dest[]), { id: null, name: OTHER }];
+      setDests(d);
+      setOutDest((cur) => cur || d[0].name);
+      await reload();
+      if (!cancelled) setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, cityId, reload]);
+
+  const totalKg = r2(items.reduce((a, i) => a + i.kg, 0));
+  const todayIso = isoOf(new Date());
+  const names = Array.from(new Set(items.map((i) => i.name)));
+
+  function open(m: "in" | "out") {
+    setMode(mode === m ? "" : m);
+    setMsg(null);
+    setOk(null);
+  }
+
+  async function saveIn() {
+    setMsg(null);
+    setOk(null);
+    if (!cityId) return setMsg("Compte sans ville : contacte l'administrateur.");
+    if (!navigator.onLine) return setMsg("Il faut du réseau pour enregistrer une entrée de stock.");
+    const name = inName.trim();
+    const kg = parseFloat(inKg.replace(",", "."));
+    if (!name) return setMsg("Donne un nom au produit.");
+    if (!(kg > 0)) return setMsg("Indique le poids en kg.");
+    setBusy(true);
+    const from = inFrom.trim();
+    const { error } = await supabase.rpc("add_stock", {
+      p_city: cityId,
+      p_items: [{ name, category: inCat, kg, provenance: from || null }],
+      p_source: from || "Entrée saisie par le logisticien",
+      p_day: isoOf(new Date()),
+    });
+    setBusy(false);
+    if (error) return setMsg("Entrée impossible : " + error.message);
+    setOk(`« ${name} » ajouté au stock (${r2(kg)} kg). L'équipe renseignera la date limite et le découpage en colis.`);
+    setInName("");
+    setInKg("");
+    setInFrom("");
+    await reload();
+  }
+
+  async function saveOut() {
+    setMsg(null);
+    setOk(null);
+    if (!cityId) return setMsg("Compte sans ville : contacte l'administrateur.");
+    if (!navigator.onLine) return setMsg("Il faut du réseau pour planifier une sortie de stock.");
+    const valid = lines.filter((l) => l.productId && parseInt(l.colis, 10) > 0);
+    if (!valid.length) return setMsg("Ajoute au moins un produit et un nombre de colis.");
+    if (!outDate || outDate < todayIso) return setMsg("Choisis aujourd'hui ou un jour à venir.");
+    const wanted = new Map<string, number>();
+    for (const l of valid) wanted.set(l.productId, (wanted.get(l.productId) ?? 0) + parseInt(l.colis, 10));
+    for (const [id, n] of wanted) {
+      const it = items.find((x) => x.id === id);
+      if (!it) return setMsg("Produit introuvable : recharge l'onglet.");
+      if (n > it.colis) return setMsg(`Il ne reste que ${it.colis} colis pour ${it.name}.`);
+    }
+    const dest = dests.find((d) => d.name === outDest);
+    setBusy(true);
+    const { error } = await supabase.rpc("plan_stock_out", {
+      p_city: cityId,
+      p_day: outDate,
+      p_time: outTime || null,
+      p_dest_id: dest?.id ?? null,
+      p_dest_name: outDest,
+      p_planned: valid.map((l) => ({ id: l.productId, colis: parseInt(l.colis, 10) })),
+    });
+    setBusy(false);
+    if (error) return setMsg("Planification impossible : " + error.message);
+    const long = new Date(outDate + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+    setOk(`Sortie planifiée le ${long} pour ${outDest}. Elle apparaît dans l'onglet Jour de ce jour-là ; le stock baissera quand tu confirmeras la prise.`);
+    setLines([{ uid: uid(), productId: "", colis: "" }]);
+    onPlanned();
+  }
+
+  if (!cityId && !loading) return <p className="py-6 text-center text-[13px] text-[var(--slate)]">Compte sans ville : contacte l&apos;administrateur.</p>;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-[var(--card)] p-3.5 shadow-[var(--shadow)]">
+          <div className="text-[12px] font-semibold text-[var(--slate)]">Références</div>
+          <div className="font-display text-[28px] font-black text-[var(--navy)]">{items.length}</div>
+        </div>
+        <div className="rounded-2xl bg-[var(--card)] p-3.5 shadow-[var(--shadow)]">
+          <div className="text-[12px] font-semibold text-[var(--slate)]">Poids total</div>
+          <div className="font-display text-[28px] font-black text-[var(--navy)]">{totalKg} kg</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <button type="button" onClick={() => open("in")} className={`h-[64px] rounded-2xl font-display text-[20px] font-black ${mode === "in" ? "bg-[var(--good)] text-white" : "border-2 border-[var(--good)] text-[var(--good)]"}`}>＋ Entrée</button>
+        <button type="button" onClick={() => open("out")} className={`h-[64px] rounded-2xl font-display text-[20px] font-black ${mode === "out" ? "bg-[#b97600] text-white" : "border-2 border-[#b97600] text-[#b97600]"}`}>－ Sortie</button>
+      </div>
+
+      {msg && <div className="rounded-xl bg-[var(--critical-bg)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--critical)]">{msg}</div>}
+      {ok && <div className="rounded-xl bg-[var(--good-bg)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--good)]">{ok}</div>}
+
+      {mode === "in" && (
+        <div className="flex flex-col gap-3.5 rounded-[20px] border-2 border-[var(--good)] bg-[var(--card)] p-4">
+          <h2 className="font-display text-[20px] font-extrabold text-[var(--navy)]">Entrée de stock</h2>
+          <p className="-mt-2 text-[12px] text-[var(--slate)]">Un produit à la fois. Le poids est le poids total reçu pour ce produit.</p>
+          <div>
+            <span className={label}>Nom du produit</span>
+            <input className={field} value={inName} onChange={(e) => setInName(e.target.value)} list="stock-names" autoComplete="off" />
+            <datalist id="stock-names">{names.map((n) => <option key={n} value={n} />)}</datalist>
+          </div>
+          <div>
+            <span className={label}>Catégorie</span>
+            <select className={field} value={inCat} onChange={(e) => setInCat(e.target.value)}>{STOCK_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+          </div>
+          <div>
+            <span className={label}>Poids (kg)</span>
+            <input type="text" inputMode="decimal" className={`${field} !h-[62px] text-center font-display !text-[28px] font-black`} value={inKg} onChange={(e) => setInKg(e.target.value)} placeholder="0" />
+          </div>
+          <div>
+            <span className={label}>D&apos;où ça vient ? (facultatif)</span>
+            <input className={field} value={inFrom} onChange={(e) => setInFrom(e.target.value)} placeholder="Ex. Banque alimentaire, don particulier…" />
+          </div>
+          <button type="button" disabled={busy} onClick={saveIn} className="h-[58px] rounded-2xl bg-[var(--good)] font-display text-[19px] font-bold text-white disabled:opacity-50">{busy ? "Enregistrement…" : "Enregistrer l'entrée"}</button>
+        </div>
+      )}
+
+      {mode === "out" && (
+        <div className="flex flex-col gap-3.5 rounded-[20px] border-2 border-[#b97600] bg-[var(--card)] p-4">
+          <h2 className="font-display text-[20px] font-extrabold text-[var(--navy)]">Sortie de stock</h2>
+          <div>
+            <span className={label}>Destination</span>
+            <select className={field} value={outDest} onChange={(e) => setOutDest(e.target.value)}>{dests.map((d) => <option key={d.name}>{d.name}</option>)}</select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <span className={label}>Jour</span>
+              <input type="date" className={field} value={outDate} min={todayIso} onChange={(e) => setOutDate(e.target.value)} />
+            </div>
+            <div>
+              <span className={label}>Heure (facultatif)</span>
+              <input type="time" className={field} value={outTime} onChange={(e) => setOutTime(e.target.value)} />
+            </div>
+          </div>
+          {lines.map((l, i) => {
+            const it = items.find((x) => x.id === l.productId);
+            return (
+              <div key={l.uid} className="flex flex-col gap-2 rounded-2xl bg-[var(--input-bg)] p-3">
+                <select className={field} value={l.productId} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, productId: e.target.value } : x)))}>
+                  <option value="">Produit…</option>
+                  {items.filter((x) => x.colis > 0).map((x) => <option key={x.id} value={x.id}>{x.name} ({x.colis} dispo)</option>)}
+                </select>
+                <div className="flex items-center gap-2">
+                  <input type="number" inputMode="numeric" min={1} className={`${field} text-center font-display !text-[22px] font-black`} value={l.colis} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, colis: e.target.value } : x)))} placeholder="Colis" />
+                  {lines.length > 1 && <button type="button" onClick={() => setLines(lines.filter((_, k) => k !== i))} aria-label="Retirer" className="flex h-[52px] w-[52px] flex-none items-center justify-center rounded-2xl bg-[var(--critical-bg)] text-[22px] text-[var(--critical)]">×</button>}
+                </div>
+                {it && <span className="text-[12px] text-[var(--slate)]">{it.upc} unité(s) par colis · {it.colis} colis disponibles</span>}
+              </div>
+            );
+          })}
+          <button type="button" onClick={() => setLines([...lines, { uid: uid(), productId: "", colis: "" }])} className="h-[52px] rounded-2xl border-2 border-dashed border-[#b97600] text-[15px] font-bold text-[#b97600]">+ Ajouter un produit</button>
+          <button type="button" disabled={busy} onClick={saveOut} className="h-[58px] rounded-2xl bg-[#b97600] font-display text-[19px] font-bold text-white disabled:opacity-50">{busy ? "Planification…" : "Planifier la sortie"}</button>
+          <p className="text-center text-[12px] text-[var(--slate)]">Deux arrêts sont créés le jour choisi : la prise au dépôt, puis la dépose chez le destinataire. Le stock baisse quand tu confirmes la prise.</p>
+        </div>
+      )}
+
+      <h2 className="mt-1 font-display text-[18px] font-extrabold text-[var(--navy)]">En stock</h2>
+      {loading && <p className="py-4 text-center text-[14px] text-[var(--slate)]">Chargement…</p>}
+      {!loading && items.length === 0 && <p className="py-4 text-center text-[14px] text-[var(--slate)]">Le stock est vide.</p>}
+      <div className="flex flex-col gap-2">
+        {items.map((i) => (
+          <div key={i.id} className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[var(--border)] bg-[var(--card)] px-4 py-3">
+            <span className="min-w-0">
+              <span className="block truncate text-[16px] font-bold text-[var(--navy)]">{i.name}</span>
+              <span className="block text-[12.5px] text-[var(--slate)]">{i.category} · {i.upc} u/colis</span>
+            </span>
+            <span className="flex-none text-right">
+              <span className="block font-display text-[22px] font-black text-[var(--navy)]">{i.colis}</span>
+              <span className="block text-[11.5px] text-[var(--slate)]">colis · {r2(i.kg)} kg</span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
