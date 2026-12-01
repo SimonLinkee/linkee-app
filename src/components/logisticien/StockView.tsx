@@ -4,13 +4,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { STOCK_CATEGORIES } from "@/lib/stats";
 
-type Item = { id: string; name: string; category: string | null; grammage: number; colis: number; upc: number; kg: number };
+type Item = { id: string; name: string; category: string | null; grammage: number; colis: number; upc: number; kg: number; ddm: string | null; dlc: string | null };
+type Form = { gram: string; upc: string; colis: string; kind: "dlc" | "ddm"; date: string };
 type Dest = { id: string | null; name: string };
 type OutLine = { uid: string; productId: string; colis: string };
 
 const OTHER = "Autre bénéficiaire / à préciser";
 const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const fmtDate = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+const daysUntil = (iso: string) => Math.round((new Date(iso + "T12:00:00").getTime() - Date.now()) / 86400000);
+/** Une référence saisie sans détail : « 1 colis de 1 unité » (poids total seulement). */
+const isIncomplete = (i: Item) => i.colis <= 1 && i.upc <= 1;
 const uid = () => Math.random().toString(36).slice(2, 9);
 const field = "h-[52px] w-full rounded-2xl border-2 border-[var(--border)] bg-[var(--input-bg)] px-4 text-[16px] font-medium text-[var(--navy)] outline-none focus:border-[var(--turquoise)]";
 const label = "mb-1.5 block text-[13px] font-bold text-[var(--navy)]";
@@ -35,12 +40,17 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
   const [outDate, setOutDate] = useState(() => isoOf(new Date()));
   const [outTime, setOutTime] = useState("");
   const [lines, setLines] = useState<OutLine[]>([{ uid: uid(), productId: "", colis: "" }]);
+  // compléter une référence
+  const [editId, setEditId] = useState<string | null>(null);
+  const [form, setForm] = useState<Form>({ gram: "", upc: "", colis: "", kind: "dlc", date: "" });
+  const [editBusy, setEditBusy] = useState(false);
+  const [editMsg, setEditMsg] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     if (!cityId) return;
-    const { data, error } = await supabase.from("stock_items").select("id,name,category,grammage,colis,upc,kg").eq("city_id", cityId).order("name");
+    const { data, error } = await supabase.from("stock_items").select("id,name,category,grammage,colis,upc,kg,ddm,dlc").eq("city_id", cityId).order("name");
     if (error) setMsg("Stock illisible : " + error.message);
-    setItems(((data ?? []) as { id: string; name: string; category: string | null; grammage: number | string; colis: number; upc: number; kg: number | string }[]).map((r) => ({ ...r, grammage: Number(r.grammage), kg: Number(r.kg) })));
+    setItems(((data ?? []) as { id: string; name: string; category: string | null; grammage: number | string; colis: number; upc: number; kg: number | string; ddm: string | null; dlc: string | null }[]).map((r) => ({ ...r, grammage: Number(r.grammage), kg: Number(r.kg) })));
   }, [supabase, cityId]);
 
   useEffect(() => {
@@ -63,6 +73,45 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
   const totalKg = r2(items.reduce((a, i) => a + i.kg, 0));
   const todayIso = isoOf(new Date());
   const names = Array.from(new Set(items.map((i) => i.name)));
+
+  function openEdit(i: Item) {
+    if (editId === i.id) return setEditId(null);
+    const blank = isIncomplete(i); // saisie sans détail : on part d'une feuille vierge plutôt que d'un faux « 1 colis »
+    setForm({
+      gram: blank ? "" : String(i.grammage),
+      upc: blank ? "" : String(i.upc),
+      colis: blank ? "" : String(i.colis),
+      kind: i.ddm && !i.dlc ? "ddm" : "dlc",
+      date: i.dlc ?? i.ddm ?? "",
+    });
+    setEditMsg(null);
+    setEditId(i.id);
+  }
+
+  const formKg = (() => {
+    const g = parseFloat(form.gram.replace(",", ".")) || 0;
+    const u = parseInt(form.upc, 10) || 0;
+    const c = parseInt(form.colis, 10) || 0;
+    return g > 0 && u > 0 && c > 0 ? r2((c * u * g) / 1000) : 0;
+  })();
+
+  async function saveEdit(i: Item) {
+    setEditMsg(null);
+    const g = parseFloat(form.gram.replace(",", "."));
+    const u = parseInt(form.upc, 10);
+    const c = parseInt(form.colis, 10);
+    if (!(g > 0)) return setEditMsg("Indiquez le poids d'une unité (en grammes).");
+    if (!(u >= 1)) return setEditMsg("Indiquez le nombre d'unités par colis.");
+    if (!(c >= 1)) return setEditMsg("Indiquez le nombre de colis.");
+    if (!navigator.onLine) return setEditMsg("Il faut du réseau pour enregistrer.");
+    setEditBusy(true);
+    const { error } = await supabase.rpc("complete_stock_item", { p_id: i.id, p_grammage: g, p_upc: u, p_colis: c, p_date_kind: form.date ? form.kind : null, p_date: form.date || null });
+    setEditBusy(false);
+    if (error) return setEditMsg("Enregistrement impossible : " + error.message);
+    setEditId(null);
+    setOk(`« ${i.name} » est à jour : ${c} colis de ${u} unité${u > 1 ? "s" : ""}, ${formKg} kg.`);
+    await reload();
+  }
 
   function open(m: "in" | "out") {
     setMode(mode === m ? "" : m);
@@ -89,7 +138,7 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
     });
     setBusy(false);
     if (error) return setMsg("Entrée impossible : " + error.message);
-    setOk(`« ${name} » ajouté au stock (${r2(kg)} kg). L'équipe renseignera la date limite et le découpage en colis.`);
+    setOk(`« ${name} » ajouté au stock (${r2(kg)} kg). Touchez-le dans « En stock » pour indiquer le poids d'une unité, les colis et la date limite.`);
     setInName("");
     setInKg("");
     setInFrom("");
@@ -220,18 +269,72 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
       {loading && <p className="py-4 text-center text-[14px] text-[var(--slate)]">Chargement…</p>}
       {!loading && items.length === 0 && <p className="py-4 text-center text-[14px] text-[var(--slate)]">Le stock est vide.</p>}
       <div className="flex flex-col gap-2">
-        {items.map((i) => (
-          <div key={i.id} className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[var(--border)] bg-[var(--card)] px-4 py-3">
-            <span className="min-w-0">
-              <span className="block truncate text-[16px] font-bold text-[var(--navy)]">{i.name}</span>
-              <span className="block text-[12.5px] text-[var(--slate)]">{i.category} · {i.upc} u/colis</span>
-            </span>
-            <span className="flex-none text-right">
-              <span className="block font-display text-[22px] font-black text-[var(--navy)]">{i.colis}</span>
-              <span className="block text-[11.5px] text-[var(--slate)]">colis · {r2(i.kg)} kg</span>
-            </span>
-          </div>
-        ))}
+        {items.map((i) => {
+          const dateIso = i.dlc ?? i.ddm;
+          const dateKind = i.dlc ? "DLC" : "DDM";
+          const dd = dateIso ? daysUntil(dateIso) : null;
+          const dateCls = dd != null && dd < 0 ? "bg-[var(--critical-bg)] text-[var(--critical)]" : dd != null && dd <= 30 ? "bg-[var(--warn-bg)] text-[var(--warn)]" : "bg-[var(--track)] text-[var(--slate)]";
+          const isOpen = editId === i.id;
+          const gNum = parseFloat(form.gram.replace(",", ".")) || 0;
+          const diff = formKg > 0 && i.kg > 0 ? Math.abs(formKg - i.kg) / i.kg : 0;
+          return (
+            <div key={i.id} className={`rounded-2xl border-2 bg-[var(--card)] ${isOpen ? "border-[var(--turquoise)]" : "border-[var(--border)]"}`}>
+              <button type="button" onClick={() => openEdit(i)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" aria-expanded={isOpen}>
+                <span className="min-w-0">
+                  <span className="block truncate text-[16px] font-bold text-[var(--navy)]">{i.name}</span>
+                  <span className="block text-[12.5px] text-[var(--slate)]">{i.category} · {i.upc} u/colis{i.grammage > 0 && !isIncomplete(i) ? ` · ${i.grammage} g l'unité` : ""}</span>
+                  <span className="mt-1 flex flex-wrap gap-1.5">
+                    {dateIso ? <span className={`rounded-[40px] px-2 py-0.5 text-[11px] font-bold ${dateCls}`}>{dateKind} {fmtDate(dateIso)}</span> : <span className="rounded-[40px] bg-[var(--track)] px-2 py-0.5 text-[11px] font-bold text-[var(--slate)]">pas de date</span>}
+                    {isIncomplete(i) && <span className="rounded-[40px] bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn)]">à compléter</span>}
+                  </span>
+                </span>
+                <span className="flex-none text-right">
+                  <span className="block font-display text-[22px] font-black text-[var(--navy)]">{i.colis}</span>
+                  <span className="block text-[11.5px] text-[var(--slate)]">colis · {r2(i.kg)} kg</span>
+                </span>
+              </button>
+              {isOpen && (
+                <div className="flex flex-col gap-3 border-t border-[var(--border)] px-4 pt-3 pb-4">
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <span className={label}>Poids d&apos;une unité (g)</span>
+                      <input inputMode="decimal" className={`${field} !px-2 text-center`} value={form.gram} onChange={(e) => setForm({ ...form, gram: e.target.value })} placeholder="500" />
+                    </div>
+                    <div>
+                      <span className={label}>Unités par colis</span>
+                      <input inputMode="numeric" className={`${field} !px-2 text-center`} value={form.upc} onChange={(e) => setForm({ ...form, upc: e.target.value })} placeholder="12" />
+                    </div>
+                    <div>
+                      <span className={label}>Nombre de colis</span>
+                      <input inputMode="numeric" className={`${field} !px-2 text-center`} value={form.colis} onChange={(e) => setForm({ ...form, colis: e.target.value })} placeholder="10" />
+                    </div>
+                  </div>
+                  <div>
+                    <span className={label}>Date limite (facultatif)</span>
+                    <div className="mb-2 flex gap-2" role="radiogroup" aria-label="Type de date">
+                      {(["dlc", "ddm"] as const).map((k) => (
+                        <button key={k} type="button" role="radio" aria-checked={form.kind === k} onClick={() => setForm({ ...form, kind: k })} className={`h-[44px] flex-1 rounded-2xl border-2 text-[14px] font-bold ${form.kind === k ? "border-[var(--navy-deep)] bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[var(--border)] text-[var(--slate)]"}`}>
+                          {k === "dlc" ? "DLC (à consommer jusqu'au)" : "DDM (à consommer de préférence avant)"}
+                        </button>
+                      ))}
+                    </div>
+                    <input type="date" className={field} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+                  </div>
+                  {formKg > 0 && (
+                    <div className="rounded-xl bg-[var(--input-bg)] px-3.5 py-2.5 text-[13px] text-[var(--navy)]">
+                      Total : <strong>{formKg} kg</strong> ({form.colis} × {form.upc} × {gNum} g){diff > 0.05 ? <span className="mt-0.5 block font-semibold text-[var(--warn)]">Avant : {r2(i.kg)} kg. Vérifiez les chiffres.</span> : null}
+                    </div>
+                  )}
+                  {editMsg && <div className="rounded-xl bg-[var(--critical-bg)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--critical)]">{editMsg}</div>}
+                  <div className="flex gap-2.5">
+                    <button type="button" onClick={() => setEditId(null)} className="h-[52px] flex-1 rounded-2xl border-2 border-[var(--border)] text-[15px] font-bold text-[var(--slate)]">Fermer</button>
+                    <button type="button" disabled={editBusy} onClick={() => saveEdit(i)} className="h-[52px] flex-[2] rounded-2xl bg-[var(--good)] font-display text-[16px] font-bold text-white disabled:opacity-50">{editBusy ? "Enregistrement…" : "Enregistrer"}</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
