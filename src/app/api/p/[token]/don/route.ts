@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { DECLARE_DENREES, MAX_DECLARE_FILE, adminClient, bakeryProducts, clean, partnerByToken } from "@/lib/partnerLink";
+import { DECLARE_DENREES, MAX_DECLARE_FILE, adminClient, bakeryProducts, clean, isIsoDate, partnerByToken } from "@/lib/partnerLink";
 import { kgFromQuantity } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const form = await req.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "Envoi illisible." }, { status: 400 });
-  let payload: { collecteId?: string | null; items?: { denree?: string; kg?: number; note?: string }[]; products?: { id?: string; quantity?: number }[]; value?: number | null; note?: string; contact?: string };
+  let payload: { collecteId?: string | null; date?: string | null; items?: { denree?: string; kg?: number; note?: string }[]; products?: { id?: string; quantity?: number }[]; value?: number | null; note?: string; contact?: string };
   try {
     payload = JSON.parse(String(form.get("payload") ?? "{}"));
   } catch {
@@ -52,12 +52,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     if (!OK_EXT.test(f.name)) return NextResponse.json({ error: `« ${f.name} » : format non accepté (PDF, Excel, photo).` }, { status: 400 });
   }
 
-  // la collecte choisie doit être celle de ce partenaire
+  // la date de la collecte est OBLIGATOIRE : soit une de VOS collectes, soit une date précise (jamais dans le futur)
   let collecteId: string | null = null;
+  let donDate: string | null = null;
   if (payload.collecteId) {
-    const { data: c } = await admin.from("collectes").select("id").eq("id", payload.collecteId).eq("partner_id", p.id).maybeSingle();
+    const { data: c } = await admin.from("collectes").select("id,scheduled_date").eq("id", payload.collecteId).eq("partner_id", p.id).maybeSingle();
     if (!c) return NextResponse.json({ error: "Cette collecte n'est pas la vôtre." }, { status: 400 });
     collecteId = c.id as string;
+    donDate = c.scheduled_date as string;
+  } else {
+    const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+    if (!isIsoDate(payload.date)) return NextResponse.json({ error: "Choisissez la date de la collecte." }, { status: 400 });
+    if (payload.date > today) return NextResponse.json({ error: "La date de la collecte ne peut pas être dans le futur." }, { status: 400 });
+    donDate = payload.date;
   }
 
   const { count } = await admin.from("partner_declarations").select("id", { count: "exact", head: true }).eq("partner_id", p.id).gte("created_at", new Date().toISOString().slice(0, 10) + "T00:00:00Z");
@@ -73,7 +80,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   }
 
   const row = { partner_id: p.id, city_id: p.city_id, collecte_id: collecteId, items, note: clean(payload.note, 500) || null, contact: clean(payload.contact, 80) || null, files: stored };
-  let { error } = await admin.from("partner_declarations").insert({ ...row, ...(hasValue ? { value } : {}) });
+  let { error } = await admin.from("partner_declarations").insert({ ...row, don_date: donDate, ...(hasValue ? { value } : {}) });
+  if (error && /don_date/i.test(error.message)) {
+    // migration 095 pas encore passée : la déclaration est enregistrée sans la colonne de date
+    ({ error } = await admin.from("partner_declarations").insert({ ...row, ...(hasValue ? { value } : {}) }));
+  }
   if (error && hasValue && /value/i.test(error.message)) {
     // migration 089 pas encore passée : on garde la valeur dans le commentaire plutôt que de la perdre
     ({ error } = await admin.from("partner_declarations").insert({ ...row, note: [row.note, `Valeur déclarée : ${value} €`].filter(Boolean).join(" · ") }));

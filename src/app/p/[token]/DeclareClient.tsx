@@ -291,7 +291,9 @@ const eur = (n: number) => `${(Math.round(n * 100) / 100).toLocaleString("fr-FR"
 function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (text: string) => void }) {
   const choices = [...info.upcoming.filter((c) => c.date <= todayIso()), ...info.recent, ...info.upcoming.filter((c) => c.date > todayIso())];
   // par défaut : la collecte la plus récente (aujourd'hui ou avant), sinon la prochaine
-  const [collecteId, setCollecteId] = useState<string>(() => info.recent[0]?.id ?? info.upcoming[0]?.id ?? "");
+  const OTHER = "__autre";
+  const [collecteId, setCollecteId] = useState<string>(() => info.recent[0]?.id ?? info.upcoming[0]?.id ?? OTHER);
+  const [otherDate, setOtherDate] = useState(""); // « Autre date » : la date de la collecte, jamais dans le futur
   const first = toCategory(info.denrees[0] ?? "");
   const [lines, setLines] = useState<Line[]>([{ denree: first, kg: "" }]);
   const [value, setValue] = useState(""); // valeur totale du don, en euros
@@ -316,13 +318,14 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);
+    if (collecteId === OTHER && !otherDate) return setErr("Choisissez la date de la collecte.");
     const items = lines.map((l) => ({ denree: l.denree, kg: parseFloat(l.kg.replace(",", ".")) || 0 })).filter((l) => l.kg > 0);
     const prods = plines.map((l) => ({ id: l.id, quantity: parseFloat(l.qty.replace(",", ".")) || 0 })).filter((l) => l.id && l.quantity > 0);
     const val = bakery ? Math.round(pTotal * 100) / 100 : parseFloat(value.replace(",", ".").replace(/\s/g, "")) || 0;
     if (bakery ? !prods.length && !files.length : !items.length && !files.length && !(val > 0)) return setErr(bakery ? "Choisissez au moins un produit et sa quantité, ou joignez un fichier." : "Indiquez au moins une quantité, la valeur du don ou joignez un fichier.");
     setBusy(true);
     const fd = new FormData();
-    fd.set("payload", JSON.stringify(bakery ? { collecteId: collecteId || null, products: prods, note, contact } : { collecteId: collecteId || null, items, value: val > 0 ? val : null, note, contact }));
+    fd.set("payload", JSON.stringify(bakery ? { collecteId: collecteId === OTHER ? null : collecteId, date: collecteId === OTHER ? otherDate : null, products: prods, note, contact } : { collecteId: collecteId === OTHER ? null : collecteId, date: collecteId === OTHER ? otherDate : null, items, value: val > 0 ? val : null, note, contact }));
     files.forEach((f) => fd.append("files", f));
     const r = await fetch(`/api/p/${token}/don`, { method: "POST", body: fd }).catch(() => null);
     setBusy(false);
@@ -336,13 +339,17 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
   return (
     <form onSubmit={submit} className="flex flex-col gap-3.5">
       <div>
-        <label className={labelCls}>À quelle collecte correspond ce don ?</label>
+        <label className={labelCls}>Date de la collecte *</label>
         <select value={collecteId} onChange={(e) => setCollecteId(e.target.value)} className={fieldCls}>
           {choices.map((c) => (
             <option key={c.id} value={c.id}>{label(c)}</option>
           ))}
-          <option value="">Autre date / dépôt direct</option>
+          <option value={OTHER}>Une autre date…</option>
         </select>
+        {collecteId === OTHER && (
+          <input type="date" required value={otherDate} max={todayIso()} onChange={(e) => setOtherDate(e.target.value)} className={`${fieldCls} mt-2`} aria-label="Date de la collecte" />
+        )}
+        <p className="mt-1 text-[12px] text-[var(--slate)]">Le jour où le don a été remis à Linkee : il sert à établir votre reçu fiscal.</p>
       </div>
       {bakery && (
         <section className={boxCls}>
