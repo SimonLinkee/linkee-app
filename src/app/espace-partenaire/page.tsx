@@ -789,11 +789,13 @@ export default function EspacePartenairePage() {
   const dashR = rse(dash.volume + dash.linksKg, dash.don + dash.linksDon);
   const kg = R.kg;
   const donValue = R.don;
+  // L'onglet « Valorisation RSE » (barème de prix par produit) n'est proposé qu'aux boulangeries
+  const showValo = /boulang/i.test(partnerRows.find((p) => p.id === siteKey)?.category ?? "");
   const tabs: { k: Tab; l: string; icon: ReactNode }[] = [
     { k: "activite", l: "Mon activité", icon: CAL },
     { k: "fiche", l: "Ma fiche", icon: STORE },
     { k: "documents", l: "Mes documents", icon: DOC },
-    { k: "valorisation", l: "Valorisation RSE", icon: GRID },
+    ...(showValo ? [{ k: "valorisation" as Tab, l: "Valorisation RSE", icon: GRID }] : []),
     { k: "remontees", l: "Remontées", icon: CHAT },
   ];
   const maxPct = Math.max(...dash.denrees.map((x) => x.pct), 1);
@@ -896,7 +898,7 @@ export default function EspacePartenairePage() {
                 <span className="h-px flex-1 bg-[var(--border)]" />
               </div>
               <p className="mb-3 text-[12px] text-[var(--slate)]">
-                Mise à jour à chaque collecte validée ({dash.periodLabel.toLowerCase()}).{dash.customShare > 0 ? ` ${dash.customShare} % du volume est valorisé avec vos prix unitaires, le reste à ${DEFAULT_EUR_PER_KG} €/kg.` : ` Valeur calculée à ${DEFAULT_EUR_PER_KG} €/kg — renseignez vos prix dans l'onglet « Valorisation ».`}
+                Mise à jour à chaque collecte validée ({dash.periodLabel.toLowerCase()}).{dash.customShare > 0 ? ` ${dash.customShare} % du volume est valorisé avec vos prix unitaires, le reste à ${DEFAULT_EUR_PER_KG} €/kg.` : ` Valeur calculée à ${DEFAULT_EUR_PER_KG} €/kg.${showValo ? " Renseignez vos prix dans l'onglet « Valorisation »." : ""}`}
               </p>
               <div className="mb-4 grid grid-cols-2 gap-3.5 lg:grid-cols-3">
                 <Tile label="Valeur des dons" value={`${fmtNum(dashR.don)} €`} />
@@ -1020,7 +1022,7 @@ export default function EspacePartenairePage() {
             </div>
           )}
 
-          {tab === "valorisation" && (
+          {tab === "valorisation" && showValo && (
             <div>
               <PanelHead title="Valorisation RSE" sub="Vos sous-catégories de produits et leur valeur unitaire : elles servent à calculer la valeur de vos dons." />
               {siteKey && <PartnerValuation key={siteKey} partnerId={siteKey} category={partnerRows.find((p) => p.id === siteKey)?.category ?? ""} />}
