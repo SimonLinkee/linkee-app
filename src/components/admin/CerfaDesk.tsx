@@ -26,14 +26,27 @@ type Row = {
   cerfa_request_collectes?: { value: number | string; active: boolean; collectes: Rel<{ scheduled_date: string }> }[] | null;
   partners: Rel<{ name: string; fiche: Record<string, unknown> | null }>;
   cities: Rel<{ name: string }>;
-  cerfa_request_documents: { document_id: string; documents: Rel<{ name: string; storage_path: string }> }[] | null;
+  cerfa_request_documents: { document_id: string; active?: boolean; documents: Rel<{ name: string; storage_path: string; don_amount?: number | string | null; doc_date?: string | null }> }[] | null;
 };
 const SELECT_BASE = "id,partner_id,city_id,total_value,status,refusal_comment,created_at,issued_at,cerfa_path,cerfa_name,partners(name,fiche),cities(name),cerfa_request_documents(document_id,documents(name,storage_path))";
-const SELECT = SELECT_BASE + ",period_start,period_end,auto,cerfa_request_collectes(value,active,collectes(scheduled_date))";
+const SELECT_087 = SELECT_BASE + ",period_start,period_end,auto,cerfa_request_collectes(value,active,collectes(scheduled_date))";
+// migration 092 : montant et date de chaque justificatif de don
+const SELECT = SELECT_087.replace("cerfa_request_documents(document_id,documents(name,storage_path))", "cerfa_request_documents(document_id,active,documents(name,storage_path,don_amount,doc_date))");
+
+// Ce que l'antenne doit vérifier avant de valider (fonction cerfa_request_checks, migration 092)
+type Checks = {
+  docs: { id: string; name: string; amount: number | string | null; date: string | null; collecte: "validee" | "a_valider" | "annulee" | "aucune" }[];
+  collectes_sans_document: { date: string; status: string }[];
+};
+const COLLECTE_STATE: Record<string, string> = { validee: "collecte validée", a_valider: "collecte pas encore validée", annulee: "collecte annulée", aucune: "aucune collecte ce jour-là" };
+const fmtShort = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 
 // Périodes qui attendent des valeurs avant de créer leur Cerfa automatique (migration 087)
 type Waiting = { partner_id: string; city_id: string; period_start: string; period_end: string; missing: { collecte_id: string; date: string; reason: string }[]; partners: Rel<{ name: string }> };
-const REASON_LABEL: Record<string, string> = { non_saisie: "collecte non renseignée", sans_ligne: "aucune ligne de poids", valeur_manquante: "valeur manquante" };
+const REASON_LABEL: Record<string, string> = {
+  non_saisie: "collecte non renseignée", sans_ligne: "aucune ligne de poids", valeur_manquante: "valeur manquante",
+  collecte_non_validee: "collecte pas encore validée par le logisticien", aucune_collecte: "aucune collecte validée à cette date (date du justificatif à vérifier)",
+};
 
 type Late = { partner_id: string; partner_name: string; city_id: string; frequency: string; period_start: string; period_end: string; due_date: string; doc_count: number };
 
@@ -86,6 +99,8 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   const [mails, setMails] = useState<CerfaMailRow[]>([]);
   const [mailDlg, setMailDlg] = useState<{ row: Row; to: string; custom: boolean; message: string; options: CerfaRecipient[]; busy: boolean; error: string | null } | null>(null);
   const [cityNames, setCityNames] = useState<Record<string, string>>({});
+  const [checks, setChecks] = useState<Record<string, Checks>>({}); // contrôles des demandes à valider
+  const [amountEdit, setAmountEdit] = useState<Record<string, string>>({}); // correction d'un montant : « demande:document » → saisie
   // téléversement d'un Cerfa : le numéro d'ordre est lu dans le PDF, la date vient des collectes choisies par le partenaire
   const [issueDlg, setIssueDlg] = useState<{ row: Row; file: File; orderNo: string; detected: boolean; dates: string[]; datesError: boolean; day: string; dupe: string | null; busy: boolean } | null>(null);
   const uploadFor = useRef<string | null>(null);
@@ -95,12 +110,42 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   const fetchRows = async () => {
     const r = await supabase.from("cerfa_requests").select(SELECT).order("created_at", { ascending: false }).limit(2000);
     if (!r.error) return r;
+    const r2 = await supabase.from("cerfa_requests").select(SELECT_087).order("created_at", { ascending: false }).limit(2000); // avant la migration 092
+    if (!r2.error) return r2;
     return await supabase.from("cerfa_requests").select(SELECT_BASE).order("created_at", { ascending: false }).limit(2000); // avant la migration 087
   };
   function apply({ data, error }: Awaited<ReturnType<typeof fetchRows>>) {
     if (error) setMsg({ ok: false, text: "Chargement impossible : " + error.message + " (la migration 044 est-elle passée ?)" });
-    else setRows((data ?? []) as unknown as Row[]);
+    else {
+      const list = (data ?? []) as unknown as Row[];
+      setRows(list);
+      void loadChecks(list);
+    }
     setLoading(false);
+  }
+  /** Contrôles (collectes sans justificatif, état des collectes) des demandes encore à valider qui contiennent des justificatifs. */
+  async function loadChecks(list: Row[]) {
+    const todo = list.filter((r) => r.status === "soumise" && (r.cerfa_request_documents ?? []).length > 0);
+    const out: Record<string, Checks> = {};
+    await Promise.all(todo.map(async (r) => {
+      const { data, error } = await supabase.rpc("cerfa_request_checks", { p_id: r.id });
+      if (!error && data) out[r.id] = data as Checks;
+    }));
+    setChecks(out);
+  }
+  /** L'antenne corrige le montant d'un justificatif tant que la demande n'est pas validée ; le total de la demande suit. */
+  async function saveAmount(r: Row, documentId: string) {
+    const key = r.id + ":" + documentId;
+    const v = Number((amountEdit[key] ?? "").replace(/\s/g, "").replace(",", "."));
+    if (!(v > 0)) return setMsg({ ok: false, text: "Indique un montant supérieur à 0." });
+    setBusyId(r.id);
+    setMsg(null);
+    const { error } = await supabase.rpc("antenne_set_doc_amount", { p_request: r.id, p_document: documentId, p_amount: v });
+    setBusyId(null);
+    if (error) return setMsg({ ok: false, text: error.message });
+    setAmountEdit((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)));
+    setMsg({ ok: true, text: "Montant corrigé : le total de la demande est mis à jour." });
+    apply(await fetchRows());
   }
   useEffect(() => {
     fetchRows().then(apply);
@@ -259,8 +304,8 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
 
       {!compact && waitingScoped.length > 0 && (
         <div className="mb-5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
-          <h2 className="font-display text-[16px] font-black text-[var(--navy)]">Cerfa automatiques en attente de valeurs ({waitingScoped.length})</h2>
-          <p className="mb-2.5 text-[11.5px] text-[var(--slate)]">Le Cerfa d&apos;une période n&apos;est créé que lorsque toutes ses collectes sont renseignées et valorisées. Complète-les dans le Planning (« Compléter les infos ») : la demande apparaît toute seule le lendemain matin.</p>
+          <h2 className="font-display text-[16px] font-black text-[var(--navy)]">Cerfa automatiques en attente ({waitingScoped.length})</h2>
+          <p className="mb-2.5 text-[11.5px] text-[var(--slate)]">Une demande n&apos;est créée que lorsque les collectes concernées ont été validées par le logisticien (et, pour les boulangeries, valorisées). Dès qu&apos;elles le sont, la demande apparaît toute seule. Si la date d&apos;un justificatif est fausse, le partenaire peut le supprimer et le redéposer.</p>
           <div className="flex flex-col gap-1.5">
             {waitingScoped.map((w) => {
               const by: Record<string, string[]> = {};
@@ -271,7 +316,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                     <span className="min-w-[150px] flex-1 font-bold text-[var(--navy)]">{first(w.partners)?.name ?? "Partenaire"}</span>
                     <span className="text-[var(--slate)]">{cityNames[w.city_id] ?? ""}</span>
                     <span className="text-[var(--slate)]">du {new Date(w.period_start + "T12:00:00").toLocaleDateString("fr-FR")} au {new Date(w.period_end + "T12:00:00").toLocaleDateString("fr-FR")}</span>
-                    <span className="font-semibold text-[var(--warn)]">{w.missing.length} collecte{w.missing.length > 1 ? "s" : ""} à compléter</span>
+                    <span className="font-semibold text-[var(--warn)]">{w.missing.length} point{w.missing.length > 1 ? "s" : ""} à régler</span>
                   </summary>
                   <ul className="mt-1.5 ml-4 list-disc text-[var(--slate)]">
                     {Object.entries(by).map(([reason, dates]) => (
@@ -437,26 +482,67 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
         <div className="flex flex-col gap-3">
           {visible.map((r) => {
             const st = CERFA_STATUS_STYLE[r.status];
-            const docs = (r.cerfa_request_documents ?? []).map((d) => first(d.documents)).filter((d): d is { name: string; storage_path: string } => !!d);
+            const docsFull = (r.cerfa_request_documents ?? []).flatMap((d) => {
+              const doc = first(d.documents);
+              return doc ? [{ id: d.document_id, name: doc.name, storage_path: doc.storage_path, amount: doc.don_amount ?? null, date: doc.doc_date ?? null }] : [];
+            }).sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.name.localeCompare(b.name));
             const busy = busyId === r.id;
             return (
               <div key={r.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]" style={{ borderLeft: `4px solid ${st.fg}` }}>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span className="font-display text-[16px] font-black text-[var(--navy)]">{first(r.partners)?.name ?? "Partenaire"}</span>
                   <span className="text-[12px] font-semibold text-[var(--slate)]">{first(r.cities)?.name ?? ""}</span>
-                  {r.auto && r.period_start && r.period_end ? <span className="rounded-[40px] bg-[var(--turq-bg,#e3f5f9)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#0e6b7a]">Automatique · du {new Date(r.period_start + "T12:00:00").toLocaleDateString("fr-FR")} au {new Date(r.period_end + "T12:00:00").toLocaleDateString("fr-FR")}</span> : <span className="text-[12px] text-[var(--slate)]">demandé le {fmtDay(r.created_at)}</span>}
+                  {r.auto && r.period_start && r.period_end ? <span className="rounded-[40px] bg-[var(--turq-bg,#e3f5f9)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#0e6b7a]">{r.period_start === r.period_end ? <>Automatique · collecte du {new Date(r.period_start + "T12:00:00").toLocaleDateString("fr-FR")}</> : <>Automatique · du {new Date(r.period_start + "T12:00:00").toLocaleDateString("fr-FR")} au {new Date(r.period_end + "T12:00:00").toLocaleDateString("fr-FR")}</>}</span> : <span className="text-[12px] text-[var(--slate)]">demandé le {fmtDay(r.created_at)}</span>}
                   <span className="flex-1" />
                   <span className="font-display text-[16px] font-black text-[var(--navy)]">{fmtEuro(r.total_value)}</span>
                   <span className="rounded-[40px] px-2.5 py-1 text-[10.5px] font-bold uppercase" style={{ background: st.bg, color: st.fg }}>{CERFA_STATUS_LABEL[r.status]}</span>
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {docs.map((d, i) => (
-                    <button key={i} type="button" onClick={() => openDocument(supabase, d.storage_path).catch(fail)} title="Consulter / télécharger" className="max-w-[260px] truncate rounded-[40px] border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] px-3 py-1 text-[11.5px] font-semibold text-[var(--navy)] hover:border-[var(--turquoise)] hover:text-[var(--turquoise)]">
-                      📎 {d.name}
-                    </button>
-                  ))}
-                </div>
+                {docsFull.length > 0 && (
+                  <div className="mt-2.5">
+                    <div className="mb-1.5 text-[12px] font-bold text-[var(--navy)]">
+                      {docsFull.length} document{docsFull.length > 1 ? "s" : ""} · total {fmtEuro(r.total_value)}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      {docsFull.map((d) => {
+                        const key = r.id + ":" + d.id;
+                        const ck = checks[r.id]?.docs.find((x) => x.id === d.id);
+                        const editable = r.status === "soumise" && d.amount != null;
+                        const edited = amountEdit[key];
+                        return (
+                          <div key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-[var(--input-bg)] px-3 py-2 text-[12.5px]">
+                            <button type="button" onClick={() => openDocument(supabase, d.storage_path).catch(fail)} title="Consulter / télécharger" className="min-w-[140px] max-w-[320px] flex-1 truncate text-left font-semibold text-[var(--navy)] hover:text-[var(--turquoise)]">📎 {d.name}</button>
+                            {d.date && <span className="text-[var(--slate)]">collecte du {fmtShort(d.date)}</span>}
+                            {ck && ck.collecte !== "validee" && <span className="rounded-[40px] bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn)]">{COLLECTE_STATE[ck.collecte]}</span>}
+                            <span className="flex-1" />
+                            {d.amount != null && editable ? (
+                              <span className="flex items-center gap-1.5">
+                                <input
+                                  inputMode="decimal"
+                                  aria-label={`Montant de ${d.name}`}
+                                  value={edited ?? String(Number(d.amount)).replace(".", ",")}
+                                  onChange={(e) => setAmountEdit({ ...amountEdit, [key]: e.target.value })}
+                                  className="w-[96px] rounded-[9px] border-[1.5px] border-[var(--border)] bg-[var(--card)] px-2 py-1 text-right font-display text-[13px] font-black text-[var(--navy)] outline-none focus:border-[var(--turquoise)]"
+                                />
+                                <span className="text-[var(--slate)]">€</span>
+                                {edited !== undefined && (
+                                  <button type="button" disabled={busy} onClick={() => saveAmount(r, d.id)} className="rounded-[40px] bg-[var(--navy-deep)] px-3 py-1 font-display text-[11.5px] font-bold text-[var(--panel-fg)] disabled:opacity-50">Enregistrer</button>
+                                )}
+                              </span>
+                            ) : d.amount != null ? (
+                              <span className="font-display text-[13px] font-black text-[var(--navy)]">{fmtEuro(d.amount)}</span>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {r.status === "soumise" && (checks[r.id]?.collectes_sans_document ?? []).length > 0 && (
+                  <div className="mt-2.5 rounded-lg bg-[var(--warn-bg)] px-3 py-2 text-[12px] font-semibold text-[var(--warn)]">
+                    ⚠ Collectes validées sans justificatif sur la période : {checks[r.id].collectes_sans_document.map((c) => fmtShort(c.date)).join(", ")}. Vérifie avec le partenaire s&apos;il manque des documents avant de valider.
+                  </div>
+                )}
 
                 {r.auto && (r.cerfa_request_collectes ?? []).length > 0 && (
                   <details className="mt-2 text-[12px]">
