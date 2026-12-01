@@ -65,7 +65,7 @@ type DbStop = {
   beneficiaries: Rel | Rel[] | null;
   collecte_items: DbItem[] | null;
 };
-type WeekRow = { scheduled_date: string; scheduled_time: string | null; status: string; label: string | null; partners: { name: string; category: string | null } | { name: string; category: string | null }[] | null; beneficiaries: { name: string; category: string | null } | { name: string; category: string | null }[] | null };
+type WeekRow = { scheduled_date: string; scheduled_time: string | null; status: string; label: string | null; comment?: string | null; team_note?: string | null; partners: { name: string; category: string | null } | { name: string; category: string | null }[] | null; beneficiaries: { name: string; category: string | null } | { name: string; category: string | null }[] | null };
 type Stop = {
   id: string;
   time: string;
@@ -893,6 +893,7 @@ export default function JourneePage() {
             t: r.scheduled_time ? windowOf(r.scheduled_time) : "—",
             n: one(r.partners)?.name ?? one(r.beneficiaries)?.name ?? r.label ?? "Point",
             c: one(r.partners)?.category ?? one(r.beneficiaries)?.category ?? (r.label ? "Dépôt stock" : ""),
+            note: [r.comment, r.team_note].map((x) => (x ?? "").trim()).filter(Boolean),
           })),
         };
       })
@@ -1018,14 +1019,13 @@ export default function JourneePage() {
         supabase.from("stock_items").select("id,name,category,colis,upc,grammage").gt("colis", 0).order("name"),
         supabase.from("vehicles").select("id,name,plate,fiche").limit(1).maybeSingle(),
         supabase.from("day_sessions").select("started_at,closed_at").eq("logisticien_id", uid).eq("day", iso).maybeSingle(),
-        supabase
-          .from("collectes")
-          .select("scheduled_date,scheduled_time,status,label,partners(name,category),beneficiaries(name,category)")
-          .eq("source", "planning")
-          .gte("scheduled_date", isoDate(monday))
-          .lte("scheduled_date", isoDate(sunday))
-          .order("scheduled_date")
-          .order("sort_order"),
+        (async () => {
+          const weekQuery = (cols: string) =>
+            supabase.from("collectes").select(cols).eq("source", "planning").gte("scheduled_date", isoDate(monday)).lte("scheduled_date", isoDate(sunday)).order("scheduled_date").order("sort_order");
+          const base = "scheduled_date,scheduled_time,status,label,comment,partners(name,category),beneficiaries(name,category)";
+          const r = await weekQuery(base + ",team_note");
+          return r.error ? weekQuery(base) : r; // sans la migration 073, pas de commentaire d'équipe
+        })(),
       ]);
       if (cancelled) return;
       if (col.error && isNetworkError(col.error)) {
@@ -1505,7 +1505,7 @@ export default function JourneePage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapOpen, addrKey]);
-  const todayWeekStops = stops.map((s) => ({ t: windowOf(s.time), n: s.name, c: s.cat }));
+  const todayWeekStops = stops.map((s) => ({ t: windowOf(s.time), n: s.name, c: s.cat, note: [s.comment, s.teamNote].map((x) => (x ?? "").trim()).filter(Boolean) }));
 
   return (
     <div className="relative">
@@ -1924,13 +1924,18 @@ export default function JourneePage() {
                       </button>
                     )}
                     {list.map((st, k) => (
-                      <div key={k} className="flex items-center gap-3.5 border-t border-[var(--border)] py-[9px] text-[13px] text-[var(--slate)] first-of-type:border-t-0">
-                        <span className="w-[42px] flex-none font-bold text-[var(--navy)] tabular-nums">{st.t}</span>
-                        <span className="flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full bg-[var(--todo-bg)] text-[var(--slate)]">
-                          <Icon>{CAT_PATHS[st.c] || CAT_PATHS.default}</Icon>
-                        </span>
-                        <span className="flex-1 truncate font-semibold text-[var(--navy)]">{st.n}</span>
-                        <span className="flex-none text-[11.5px]">{st.c}</span>
+                      <div key={k} className="border-t border-[var(--border)] py-[9px] text-[13px] text-[var(--slate)] first-of-type:border-t-0">
+                        <div className="flex items-center gap-3.5">
+                          <span className="w-[42px] flex-none font-bold text-[var(--navy)] tabular-nums">{st.t}</span>
+                          <span className="flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full bg-[var(--todo-bg)] text-[var(--slate)]">
+                            <Icon>{CAT_PATHS[st.c] || CAT_PATHS.default}</Icon>
+                          </span>
+                          <span className="flex-1 truncate font-semibold text-[var(--navy)]">{st.n}</span>
+                          <span className="flex-none text-[11.5px]">{st.c}</span>
+                        </div>
+                        {st.note.map((n, j) => (
+                          <p key={j} className="mt-1.5 ml-[56px] rounded-lg bg-[var(--exc-accent-bg)] px-2.5 py-1.5 text-[12px] leading-[1.4] font-semibold whitespace-pre-line text-[var(--navy)]">💬 {n}</p>
+                        ))}
                       </div>
                     ))}
                   </div>
