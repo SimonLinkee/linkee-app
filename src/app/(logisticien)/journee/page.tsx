@@ -86,7 +86,7 @@ type Stop = {
   teamNote?: string | null; // commentaire d'équipe « à la volée » écrit depuis le Planning (migration 073)
   teamNoteAt?: string | null;
   teamFiles?: TeamFile[]; // fichiers joints par l'équipe depuis le Planning (migration 074)
-  declared?: { items: { denree: string; kg: number }[]; note?: string | null; files: TeamFile[]; value?: number | null }; // don déclaré par le partenaire depuis son lien (migration 085) : pré-remplit la saisie
+  declared?: { items: { denree: string; kg: number; sub?: string; quantity?: number; name?: string }[]; note?: string | null; files: TeamFile[]; value?: number | null }; // don déclaré par le partenaire depuis son lien (migration 085) : pré-remplit la saisie
   passage?: Passage; // partner's "Checklist de passage" (key, isothermal boxes, containers rotation)
   phones: StopPhone[]; // numéros à appeler pour cet arrêt (contacts de la fiche) : un bouton « appeler » chacun
   duration?: number; // durée prévue sur place (min)
@@ -307,7 +307,8 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
   // kg holds the typed quantity: kg, or the sub-category's unit (unité / litre) when one is chosen
   // si le partenaire a déclaré son don depuis son lien, ses quantités sont pré-remplies (à revalider ou corriger)
   const [rows, setRows] = useState<{ denree: string; kg: string; sub: string; note?: string }[]>(() =>
-    s.declared?.items.length ? s.declared.items.map((i) => ({ denree: DENREE_OPTIONS.includes(i.denree) ? i.denree : "Autres", kg: String(i.kg), sub: "" })) : [{ denree: "", kg: "", sub: "" }],
+    // boulangerie : le produit choisi dans sa liste et sa quantité (dans l'unité du produit) sont pré-remplis
+    s.declared?.items.length ? s.declared.items.map((i) => (i.sub && i.quantity && subs.some((x) => x.id === i.sub) ? { denree: DENREE_OPTIONS.includes(i.denree) ? i.denree : "Autres", kg: String(i.quantity), sub: i.sub } : { denree: DENREE_OPTIONS.includes(i.denree) ? i.denree : "Autres", kg: String(i.kg), sub: "" })) : [{ denree: "", kg: "", sub: "" }],
   );
   const subOf = (r: { sub: string }) => subs.find((x) => x.id === r.sub);
   const rowKg = (r: { kg: string; sub: string }): number => {
@@ -1050,7 +1051,7 @@ export default function JourneePage() {
       if (pickIds.length) {
         let d = await supabase.from("partner_declarations").select("collecte_id,items,note,files,value,created_at").in("collecte_id", pickIds).order("created_at", { ascending: false });
         if (d.error) d = (await supabase.from("partner_declarations").select("collecte_id,items,note,files,created_at").in("collecte_id", pickIds).order("created_at", { ascending: false })) as typeof d; // avant la migration 089
-        for (const x of (d.data ?? []) as unknown as { collecte_id: string | null; items: { denree: string; kg: number }[] | null; note: string | null; files: TeamFile[] | null; value?: number | string | null }[]) {
+        for (const x of (d.data ?? []) as unknown as { collecte_id: string | null; items: { denree: string; kg: number; sub?: string; quantity?: number; name?: string }[] | null; note: string | null; files: TeamFile[] | null; value?: number | string | null }[]) {
           if (x.collecte_id && !declMap.has(x.collecte_id)) declMap.set(x.collecte_id, { items: x.items ?? [], note: x.note, files: x.files ?? [], value: x.value == null ? null : Number(x.value) });
         }
       }
@@ -1779,7 +1780,7 @@ export default function JourneePage() {
                         {!isPause && s.declared && s.status !== "collecte" && (
                           <div className="mt-1 rounded-lg border border-[var(--border)] bg-[#e3f5f9] px-2.5 py-1.5 text-[13px] leading-[1.35] text-[#04262e]">
                             <b>📦 Don déclaré par le partenaire</b>
-                            {s.declared.items.length > 0 && <span> : {s.declared.items.map((i) => `${i.denree} ${i.kg} kg`).join(" · ")}{s.declared.value ? ` · valeur ${s.declared.value} €` : ""} — à revalider à la collecte.</span>}
+                            {s.declared.items.length > 0 && <span> : {s.declared.items.map((i) => (i.name && i.quantity ? `${i.name} × ${i.quantity}` : `${i.denree} ${i.kg} kg`)).join(" · ")}{s.declared.value ? ` · valeur ${s.declared.value} €` : ""} — à revalider à la collecte.</span>}
                             {s.declared.items.length === 0 && s.declared.value ? <span> : valeur {s.declared.value} €.</span> : null}
                             {s.declared.note && <div className="mt-0.5 italic">« {s.declared.note} »</div>}
                             {s.declared.files.length > 0 && (

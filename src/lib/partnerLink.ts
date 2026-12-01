@@ -1,5 +1,6 @@
 import { createClient as createAdminClient, type SupabaseClient } from "@supabase/supabase-js";
 import { formatCreneaux, type Creneaux } from "@/lib/creneaux";
+import { BAREME_SELECT, SUBCAT_SELECT, mergeBareme, type Bareme, type SubCat, type Unit } from "@/lib/stats";
 
 // Côté serveur uniquement : la page publique d'un partenaire (/p/<jeton>) n'a pas de session, elle passe par ces
 // fonctions avec la clé de service. Le jeton (32 caractères aléatoires) fait office de clé : « pas de sécurité » en plus pour le moment.
@@ -49,6 +50,23 @@ export function partnerSummary(p: LinkedPartner) {
     creneaux: formatCreneaux(creneaux) ? creneaux : null,
     creneauxText: formatCreneaux(creneaux) || ((f.slotDisplay as string) || (f.creneau as string) || ""),
   };
+}
+
+export const isBakeryCategory = (c: string | null | undefined) => /boulang/i.test(c ?? "");
+
+/** Un produit de la « Valorisation RSE » d'une boulangerie : ce qu'elle choisit dans la liste quand elle déclare un don. */
+export type ProductChoice = { id: string; name: string; category: string; unit: Unit; unit_price: number | null; unit_weight_kg: number | null };
+
+/** Les produits d'une boulangerie (barème par défaut du type « Boulangerie » + ses propres prix), avec leurs valeurs. Vide pour les autres partenaires. */
+export async function bakeryProducts(admin: SupabaseClient, p: LinkedPartner): Promise<ProductChoice[]> {
+  if (!isBakeryCategory(p.category)) return [];
+  const [b, s] = await Promise.all([
+    admin.from("category_baremes").select(BAREME_SELECT).eq("partner_category", p.category).order("created_at"),
+    admin.from("partner_subcategories").select(SUBCAT_SELECT).eq("partner_id", p.id),
+  ]);
+  const baremes = ((b.data ?? []) as unknown as Bareme[]).map((x) => ({ ...x, unit_price: Number(x.unit_price), unit_weight_kg: x.unit_weight_kg == null ? null : Number(x.unit_weight_kg) }));
+  const subs = ((s.data ?? []) as unknown as SubCat[]).map((x) => ({ ...x, unit_price: x.unit_price == null ? null : Number(x.unit_price), unit_weight_kg: x.unit_weight_kg == null ? null : Number(x.unit_weight_kg) }));
+  return mergeBareme(p.category ?? "", baremes, subs).map((m) => ({ id: m.id, name: m.name, category: m.category, unit: m.unit, unit_price: m.unit_price, unit_weight_kg: m.unit_weight_kg }));
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;

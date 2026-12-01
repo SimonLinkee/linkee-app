@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { adminClient, partnerByToken, partnerSummary } from "@/lib/partnerLink";
+import { adminClient, bakeryProducts, partnerByToken, partnerSummary } from "@/lib/partnerLink";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const iso = (d: Date) => d.toISOString().slice(0, 10);
   const from = new Date(today.getTime() - 21 * 86400000);
   const to = new Date(today.getTime() + 45 * 86400000);
-  const [{ data: collectes }, { data: city }] = await Promise.all([
+  const [{ data: collectes }, { data: city }, products] = await Promise.all([
     admin
       .from("collectes")
       .select("id,scheduled_date,scheduled_time,kind,status")
@@ -27,11 +27,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       .order("scheduled_date")
       .order("scheduled_time"),
     admin.from("cities").select("name,phone,contact_email").eq("id", p.city_id).maybeSingle(),
+    bakeryProducts(admin, p), // boulangerie : sa liste de produits et leurs valeurs (vide sinon)
   ]);
   const todayIso = iso(today);
   const list = (collectes ?? []).map((c) => ({ id: c.id as string, date: c.scheduled_date as string, time: (c.scheduled_time as string | null)?.slice(0, 5) ?? null, kind: c.kind as string, done: c.status === "collecte" }));
   return NextResponse.json({
     ...partnerSummary(p),
+    products,
     upcoming: list.filter((c) => c.date >= todayIso && !c.done).slice(0, 6),
     recent: list.filter((c) => c.date < todayIso || c.done).reverse().slice(0, 8),
     city: { name: city?.name ?? "", phone: (city as { phone?: string | null } | null)?.phone ?? null, email: (city as { contact_email?: string | null } | null)?.contact_email ?? null },

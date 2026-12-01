@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { DECLARE_DENREES, MAX_DECLARE_FILE, adminClient, clean, partnerByToken } from "@/lib/partnerLink";
+import { DECLARE_DENREES, MAX_DECLARE_FILE, adminClient, bakeryProducts, clean, partnerByToken } from "@/lib/partnerLink";
+import { kgFromQuantity } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
 
@@ -16,20 +17,34 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   const form = await req.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "Envoi illisible." }, { status: 400 });
-  let payload: { collecteId?: string | null; items?: { denree?: string; kg?: number; note?: string }[]; value?: number | null; note?: string; contact?: string };
+  let payload: { collecteId?: string | null; items?: { denree?: string; kg?: number; note?: string }[]; products?: { id?: string; quantity?: number }[]; value?: number | null; note?: string; contact?: string };
   try {
     payload = JSON.parse(String(form.get("payload") ?? "{}"));
   } catch {
     return NextResponse.json({ error: "Envoi illisible." }, { status: 400 });
   }
 
-  const items = (payload.items ?? [])
+  type DeclItem = { denree: string; kg: number; note?: string; sub?: string; quantity?: number; unit?: string; name?: string };
+  const genericItems: DeclItem[] = (payload.items ?? [])
     .map((i) => ({ denree: String(i.denree ?? ""), kg: Math.round(Number(i.kg) * 100) / 100, note: clean(i.note, 120) }))
     .filter((i) => DECLARE_DENREES.includes(i.denree) && i.kg > 0 && i.kg <= 100000)
     .slice(0, 20)
     .map((i) => (i.note ? i : { denree: i.denree, kg: i.kg }));
+  // boulangerie : elle choisit ses produits dans sa liste (Valorisation RSE) ; la valeur est calculée avec ses prix, pas saisie à la main
+  const choices = await bakeryProducts(admin, p);
+  let productValue = 0;
+  const productItems: DeclItem[] = choices.length
+    ? (payload.products ?? []).slice(0, 30).flatMap((l) => {
+        const sub = choices.find((c) => c.id === l.id);
+        const q = Math.round(Number(l.quantity) * 100) / 100;
+        if (!sub || !(q > 0) || q > 100000) return [];
+        productValue += sub.unit_price != null ? q * sub.unit_price : 0;
+        return [{ denree: sub.category, kg: kgFromQuantity(q, sub.unit, sub.unit_weight_kg) ?? 0, sub: sub.id, quantity: q, unit: sub.unit, name: sub.name }];
+      })
+    : [];
+  const items: DeclItem[] = productItems.length ? productItems : genericItems;
   const files = form.getAll("files").filter((f): f is File => typeof f !== "string" && f.size > 0).slice(0, 5);
-  const value = Math.round(Number(payload.value) * 100) / 100;
+  const value = productItems.length ? Math.round(productValue * 100) / 100 : Math.round(Number(payload.value) * 100) / 100;
   const hasValue = Number.isFinite(value) && value > 0 && value <= 1000000;
   if (!items.length && !files.length && !hasValue) return NextResponse.json({ error: "Indiquez au moins une quantité, la valeur du don ou joignez un fichier." }, { status: 400 });
   for (const f of files) {

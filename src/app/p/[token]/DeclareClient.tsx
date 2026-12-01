@@ -15,6 +15,7 @@ type Info = {
   denrees: string[];
   creneaux: Creneaux | null;
   creneauxText: string;
+  products?: { id: string; name: string; category: string; unit: "kg" | "unite" | "litre"; unit_price: number | null; unit_weight_kg: number | null }[]; // boulangerie : ses produits (Valorisation RSE)
   upcoming: Coll[];
   recent: Coll[];
   city: { name: string; phone: string | null; email: string | null };
@@ -283,6 +284,9 @@ function ExcForm({ token, info, onSent }: { token: string; info: Info; onSent: (
 }
 
 type Line = { denree: string; kg: string };
+type PLine = { id: string; qty: string };
+const UNIT_FR = { kg: "kg", unite: "unité(s)", litre: "litre(s)" } as const;
+const eur = (n: number) => `${(Math.round(n * 100) / 100).toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} €`;
 
 function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (text: string) => void }) {
   const choices = [...info.upcoming.filter((c) => c.date <= todayIso()), ...info.recent, ...info.upcoming.filter((c) => c.date > todayIso())];
@@ -291,6 +295,16 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
   const first = toCategory(info.denrees[0] ?? "");
   const [lines, setLines] = useState<Line[]>([{ denree: first, kg: "" }]);
   const [value, setValue] = useState(""); // valeur totale du don, en euros
+  const products = info.products ?? [];
+  const bakery = products.length > 0; // boulangerie : on choisit dans la liste de ses produits
+  const [plines, setPlines] = useState<PLine[]>([{ id: "", qty: "" }]);
+  const setPLine = (i: number, patch: Partial<PLine>) => setPlines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
+  const lineValue = (l: PLine) => {
+    const pr = products.find((x) => x.id === l.id);
+    const q = parseFloat(l.qty.replace(",", ".")) || 0;
+    return pr && pr.unit_price != null && q > 0 ? q * pr.unit_price : 0;
+  };
+  const pTotal = plines.reduce((s, l) => s + lineValue(l), 0);
   const [files, setFiles] = useState<File[]>([]);
   const [note, setNote] = useState("");
   const [contact, setContact] = useState("");
@@ -303,17 +317,19 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
     e.preventDefault();
     setErr(null);
     const items = lines.map((l) => ({ denree: l.denree, kg: parseFloat(l.kg.replace(",", ".")) || 0 })).filter((l) => l.kg > 0);
-    const val = parseFloat(value.replace(",", ".").replace(/\s/g, "")) || 0;
-    if (!items.length && !files.length && !(val > 0)) return setErr("Indiquez au moins une quantité, la valeur du don ou joignez un fichier.");
+    const prods = plines.map((l) => ({ id: l.id, quantity: parseFloat(l.qty.replace(",", ".")) || 0 })).filter((l) => l.id && l.quantity > 0);
+    const val = bakery ? Math.round(pTotal * 100) / 100 : parseFloat(value.replace(",", ".").replace(/\s/g, "")) || 0;
+    if (bakery ? !prods.length && !files.length : !items.length && !files.length && !(val > 0)) return setErr(bakery ? "Choisissez au moins un produit et sa quantité, ou joignez un fichier." : "Indiquez au moins une quantité, la valeur du don ou joignez un fichier.");
     setBusy(true);
     const fd = new FormData();
-    fd.set("payload", JSON.stringify({ collecteId: collecteId || null, items, value: val > 0 ? val : null, note, contact }));
+    fd.set("payload", JSON.stringify(bakery ? { collecteId: collecteId || null, products: prods, note, contact } : { collecteId: collecteId || null, items, value: val > 0 ? val : null, note, contact }));
     files.forEach((f) => fd.append("files", f));
     const r = await fetch(`/api/p/${token}/don`, { method: "POST", body: fd }).catch(() => null);
     setBusy(false);
     const j = r ? await r.json().catch(() => ({})) : {};
     if (!r || !r.ok) return setErr(j.error ?? "Envoi impossible. Vérifiez votre connexion et réessayez.");
-    const total = items.reduce((s, i) => s + i.kg, 0);
+    const total = bakery ? 0 : items.reduce((s, i) => s + i.kg, 0);
+    if (bakery) return onSent(`Votre don est déclaré${val > 0 ? ` (valeur ${eur(val)})` : ""}${files.length ? `, avec ${files.length} fichier${files.length > 1 ? "s" : ""}` : ""}. Le logisticien retrouvera vos produits à la collecte.`);
     onSent(`Votre don est déclaré${total > 0 ? ` (${Math.round(total * 10) / 10} kg` : ""}${val > 0 ? `${total > 0 ? ", " : " ("}valeur ${Math.round(val * 100) / 100} €` : ""}${total > 0 || val > 0 ? ")" : ""}${files.length ? `, avec ${files.length} fichier${files.length > 1 ? "s" : ""}` : ""}. Le logisticien retrouvera ces quantités à la collecte.`);
   }
 
@@ -328,7 +344,47 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
           <option value="">Autre date / dépôt direct</option>
         </select>
       </div>
-      <section className={boxCls}>
+      {bakery && (
+        <section className={boxCls}>
+          <h2 className="mb-2 text-[11px] font-bold tracking-[0.07em] text-[var(--slate)] uppercase">Vos produits</h2>
+          <div className="flex flex-col gap-2.5">
+            {plines.map((l, i) => {
+              const pr = products.find((x) => x.id === l.id);
+              const v = lineValue(l);
+              return (
+                <div key={i} className="rounded-[12px] bg-[var(--input-bg)] p-2.5">
+                  <div className="flex items-center gap-2">
+                    <select value={l.id} onChange={(e) => setPLine(i, { id: e.target.value })} className={`${fieldCls} flex-1`} aria-label="Produit">
+                      <option value="">Choisir un produit…</option>
+                      {products.map((x) => (
+                        <option key={x.id} value={x.id}>{x.name}{x.unit_price != null ? ` · ${eur(x.unit_price)} / ${x.unit === "unite" ? "unité" : x.unit}` : ""}</option>
+                      ))}
+                    </select>
+                    {plines.length > 1 && (
+                      <button type="button" onClick={() => setPlines((ls) => ls.filter((_, k) => k !== i))} aria-label="Retirer ce produit" className="flex h-8 w-8 flex-none items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[var(--slate)]">×</button>
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-center gap-2">
+                    <input inputMode="decimal" placeholder="Quantité" value={l.qty} onChange={(e) => setPLine(i, { qty: e.target.value })} className={`${fieldCls} !w-[110px] text-center`} aria-label="Quantité" />
+                    <span className="text-[13px] font-semibold text-[var(--slate)]">{pr ? UNIT_FR[pr.unit] : ""}</span>
+                    <span className="flex-1" />
+                    {v > 0 && <span className="font-display text-[15px] font-black text-[var(--navy)]">{eur(v)}</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <button type="button" onClick={() => setPlines((ls) => [...ls, { id: "", qty: "" }])} className="mt-2.5 rounded-[40px] border-[1.5px] border-dashed border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--slate)]">
+            + Ajouter un produit
+          </button>
+          <div className="mt-3 flex items-center justify-between rounded-[12px] bg-[var(--good-bg)] px-3.5 py-2.5 text-[var(--good)]">
+            <span className="text-[13px] font-bold">Valeur du don</span>
+            <span className="font-display text-[20px] font-black">{eur(pTotal)}</span>
+          </div>
+          <p className="mt-2 text-[12px] text-[var(--slate)]">Prix de votre liste (Valorisation RSE). Le logisticien vérifie les quantités à la collecte.</p>
+        </section>
+      )}
+      <section className={`${boxCls} ${bakery ? "hidden" : ""}`}>
         <h2 className="mb-2 text-[11px] font-bold tracking-[0.07em] text-[var(--slate)] uppercase">Ce que vous donnez</h2>
         <div className="flex flex-col gap-2">
           {lines.map((l, i) => (
@@ -352,7 +408,7 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
         </button>
         <p className="mt-2 text-[12px] text-[var(--slate)]">Poids en kilos. Une estimation suffit : le logisticien vérifie à la collecte.</p>
       </section>
-      <section className={`${boxCls} !border-[var(--good)]`}>
+      <section className={`${boxCls} !border-[var(--good)] ${bakery ? "hidden" : ""}`}>
         <h2 className="mb-1 text-[11px] font-bold tracking-[0.07em] text-[var(--slate)] uppercase">Valeur totale du don</h2>
         <div className="relative">
           <input inputMode="decimal" placeholder="0" value={value} onChange={(e) => setValue(e.target.value)} className={`${fieldCls} pr-10 text-[18px] font-bold`} aria-label="Valeur totale du don en euros" />
@@ -373,7 +429,7 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
             <button type="button" onClick={() => setFiles((fs) => fs.filter((_, k) => k !== i))} aria-label="Retirer le fichier" className="px-1 text-[16px]">×</button>
           </div>
         ))}
-        <p className="mt-2 text-[12px] text-[var(--slate)]">Si vous joignez un fichier, la saisie des quantités reste facultative.</p>
+        <p className="mt-2 text-[12px] text-[var(--slate)]">{bakery ? "Un fichier est facultatif." : "Si vous joignez un fichier, la saisie des quantités reste facultative."}</p>
       </section>
       <div>
         <label className={labelCls}>Un commentaire ? (facultatif)</label>
