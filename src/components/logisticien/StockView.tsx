@@ -7,7 +7,7 @@ import { STOCK_CATEGORIES } from "@/lib/stats";
 type Item = { id: string; name: string; category: string | null; grammage: number; colis: number; upc: number; kg: number; ddm: string | null; dlc: string | null };
 type Form = { gram: string; upc: string; colis: string; kind: "dlc" | "ddm"; date: string };
 type Dest = { id: string | null; name: string };
-type OutLine = { uid: string; productId: string; colis: string };
+type OutLine = { uid: string; productId: string; units: string }; // sortie : on saisit des UNITÉS, l'appli en déduit les colis
 
 const OTHER = "Autre bénéficiaire / à préciser";
 const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -33,13 +33,17 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
   // entrée
   const [inName, setInName] = useState("");
   const [inCat, setInCat] = useState(STOCK_CATEGORIES[0]);
-  const [inKg, setInKg] = useState("");
   const [inFrom, setInFrom] = useState("");
+  const [inGram, setInGram] = useState("");
+  const [inUpc, setInUpc] = useState("");
+  const [inColis, setInColis] = useState("");
+  const [inKind, setInKind] = useState<"dlc" | "ddm">("dlc");
+  const [inDate, setInDate] = useState("");
   // sortie
   const [outDest, setOutDest] = useState("");
   const [outDate, setOutDate] = useState(() => isoOf(new Date()));
   const [outTime, setOutTime] = useState("");
-  const [lines, setLines] = useState<OutLine[]>([{ uid: uid(), productId: "", colis: "" }]);
+  const [lines, setLines] = useState<OutLine[]>([{ uid: uid(), productId: "", units: "" }]);
   // compléter une référence
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Form>({ gram: "", upc: "", colis: "", kind: "dlc", date: "" });
@@ -103,9 +107,10 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
     if (!(g > 0)) return setEditMsg("Indiquez le poids d'une unité (en grammes).");
     if (!(u >= 1)) return setEditMsg("Indiquez le nombre d'unités par colis.");
     if (!(c >= 1)) return setEditMsg("Indiquez le nombre de colis.");
+    if (!form.date) return setEditMsg("Indiquez la date limite (DLC ou DDM).");
     if (!navigator.onLine) return setEditMsg("Il faut du réseau pour enregistrer.");
     setEditBusy(true);
-    const { error } = await supabase.rpc("complete_stock_item", { p_id: i.id, p_grammage: g, p_upc: u, p_colis: c, p_date_kind: form.date ? form.kind : null, p_date: form.date || null });
+    const { error } = await supabase.rpc("complete_stock_item", { p_id: i.id, p_grammage: g, p_upc: u, p_colis: c, p_date_kind: form.kind, p_date: form.date });
     setEditBusy(false);
     if (error) return setEditMsg("Enregistrement impossible : " + error.message);
     setEditId(null);
@@ -119,29 +124,43 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
     setOk(null);
   }
 
+  const inKgCalc = (() => {
+    const g = parseFloat(inGram.replace(",", ".")) || 0;
+    const u = parseInt(inUpc, 10) || 0;
+    const c = parseInt(inColis, 10) || 0;
+    return g > 0 && u > 0 && c > 0 ? r2((c * u * g) / 1000) : 0;
+  })();
+
   async function saveIn() {
     setMsg(null);
     setOk(null);
     if (!cityId) return setMsg("Compte sans ville : contacte l'administrateur.");
     if (!navigator.onLine) return setMsg("Il faut du réseau pour enregistrer une entrée de stock.");
     const name = inName.trim();
-    const kg = parseFloat(inKg.replace(",", "."));
-    if (!name) return setMsg("Donne un nom au produit.");
-    if (!(kg > 0)) return setMsg("Indique le poids en kg.");
-    setBusy(true);
     const from = inFrom.trim();
-    const { error } = await supabase.rpc("add_stock", {
-      p_city: cityId,
-      p_items: [{ name, category: inCat, kg, provenance: from || null }],
-      p_source: from || "Entrée saisie par le logisticien",
-      p_day: isoOf(new Date()),
+    const g = parseFloat(inGram.replace(",", "."));
+    const u = parseInt(inUpc, 10);
+    const c = parseInt(inColis, 10);
+    if (!name) return setMsg("Donne un nom au produit.");
+    if (!from) return setMsg("Indique d'où ça vient.");
+    if (!(g > 0)) return setMsg("Indique le poids d'une unité (en grammes).");
+    if (!(u >= 1)) return setMsg("Indique le nombre d'unités par colis.");
+    if (!(c >= 1)) return setMsg("Indique le nombre de colis.");
+    if (!inDate) return setMsg("Indique la date limite (DLC ou DDM).");
+    setBusy(true);
+    const { error } = await supabase.rpc("add_stock_item", {
+      p_city: cityId, p_name: name, p_category: inCat, p_provenance: from,
+      p_grammage: g, p_upc: u, p_colis: c, p_date_kind: inKind, p_date: inDate, p_day: isoOf(new Date()),
     });
     setBusy(false);
     if (error) return setMsg("Entrée impossible : " + error.message);
-    setOk(`« ${name} » ajouté au stock (${r2(kg)} kg). Touchez-le dans « En stock » pour indiquer le poids d'une unité, les colis et la date limite.`);
+    setOk(`« ${name} » ajouté au stock : ${c} colis de ${u} unité${u > 1 ? "s" : ""}, ${inKgCalc} kg.`);
     setInName("");
-    setInKg("");
     setInFrom("");
+    setInGram("");
+    setInUpc("");
+    setInColis("");
+    setInDate("");
     await reload();
   }
 
@@ -150,15 +169,19 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
     setOk(null);
     if (!cityId) return setMsg("Compte sans ville : contacte l'administrateur.");
     if (!navigator.onLine) return setMsg("Il faut du réseau pour planifier une sortie de stock.");
-    const valid = lines.filter((l) => l.productId && parseInt(l.colis, 10) > 0);
-    if (!valid.length) return setMsg("Ajoute au moins un produit et un nombre de colis.");
+    if (lines.some((l) => (l.productId && !(parseInt(l.units, 10) > 0)) || (!l.productId && l.units))) return setMsg("Pour chaque ligne, choisis le produit ET indique le nombre d'unités.");
+    const valid = lines.filter((l) => l.productId && parseInt(l.units, 10) > 0);
+    if (!valid.length) return setMsg("Ajoute au moins un produit et un nombre d'unités.");
     if (!outDate || outDate < todayIso) return setMsg("Choisis aujourd'hui ou un jour à venir.");
-    const wanted = new Map<string, number>();
-    for (const l of valid) wanted.set(l.productId, (wanted.get(l.productId) ?? 0) + parseInt(l.colis, 10));
-    for (const [id, n] of wanted) {
+    const wantedUnits = new Map<string, number>();
+    for (const l of valid) wantedUnits.set(l.productId, (wantedUnits.get(l.productId) ?? 0) + parseInt(l.units, 10));
+    const needs = new Map<string, { colis: number; units: number }>();
+    for (const [id, u] of wantedUnits) {
       const it = items.find((x) => x.id === id);
       if (!it) return setMsg("Produit introuvable : recharge l'onglet.");
-      if (n > it.colis) return setMsg(`Il ne reste que ${it.colis} colis pour ${it.name}.`);
+      const colis = Math.ceil(u / Math.max(1, it.upc));
+      if (colis > it.colis) return setMsg(`Il ne reste que ${it.colis * it.upc} unités (${it.colis} colis) pour ${it.name}.`);
+      needs.set(id, { colis, units: colis * it.upc });
     }
     const dest = dests.find((d) => d.name === outDest);
     setBusy(true);
@@ -168,13 +191,13 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
       p_time: outTime || null,
       p_dest_id: dest?.id ?? null,
       p_dest_name: outDest,
-      p_planned: valid.map((l) => ({ id: l.productId, colis: parseInt(l.colis, 10) })),
+      p_planned: Array.from(needs.entries()).map(([id, n]) => ({ id, colis: n.colis })),
     });
     setBusy(false);
     if (error) return setMsg("Planification impossible : " + error.message);
     const long = new Date(outDate + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
     setOk(`Sortie planifiée le ${long} pour ${outDest}. Elle apparaît dans l'onglet Jour de ce jour-là ; le stock baissera quand tu confirmeras la prise.`);
-    setLines([{ uid: uid(), productId: "", colis: "" }]);
+    setLines([{ uid: uid(), productId: "", units: "" }]);
     onPlanned();
   }
 
@@ -204,24 +227,50 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
       {mode === "in" && (
         <div className="flex flex-col gap-3.5 rounded-[20px] border-2 border-[var(--good)] bg-[var(--card)] p-4">
           <h2 className="font-display text-[20px] font-extrabold text-[var(--navy)]">Entrée de stock</h2>
-          <p className="-mt-2 text-[12px] text-[var(--slate)]">Un produit à la fois. Le poids est le poids total reçu pour ce produit.</p>
+          <p className="-mt-2 text-[12px] text-[var(--slate)]">Un produit à la fois. Tous les champs sont obligatoires : le suivi du stock est strict.</p>
           <div>
-            <span className={label}>Nom du produit</span>
+            <span className={label}>Nom du produit *</span>
             <input className={field} value={inName} onChange={(e) => setInName(e.target.value)} list="stock-names" autoComplete="off" />
             <datalist id="stock-names">{names.map((n) => <option key={n} value={n} />)}</datalist>
           </div>
           <div>
-            <span className={label}>Catégorie</span>
+            <span className={label}>Catégorie *</span>
             <select className={field} value={inCat} onChange={(e) => setInCat(e.target.value)}>{STOCK_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
           </div>
           <div>
-            <span className={label}>Poids (kg)</span>
-            <input type="text" inputMode="decimal" className={`${field} !h-[62px] text-center font-display !text-[28px] font-black`} value={inKg} onChange={(e) => setInKg(e.target.value)} placeholder="0" />
-          </div>
-          <div>
-            <span className={label}>D&apos;où ça vient ? (facultatif)</span>
+            <span className={label}>D&apos;où ça vient ? *</span>
             <input className={field} value={inFrom} onChange={(e) => setInFrom(e.target.value)} placeholder="Ex. Banque alimentaire, don particulier…" />
           </div>
+          <div className="grid grid-cols-3 gap-2.5">
+            <div>
+              <span className={label}>Poids d&apos;une unité (g) *</span>
+              <input inputMode="decimal" className={`${field} !px-2 text-center`} value={inGram} onChange={(e) => setInGram(e.target.value)} placeholder="500" />
+            </div>
+            <div>
+              <span className={label}>Unités par colis *</span>
+              <input inputMode="numeric" className={`${field} !px-2 text-center`} value={inUpc} onChange={(e) => setInUpc(e.target.value)} placeholder="12" />
+            </div>
+            <div>
+              <span className={label}>Nombre de colis *</span>
+              <input inputMode="numeric" className={`${field} !px-2 text-center`} value={inColis} onChange={(e) => setInColis(e.target.value)} placeholder="10" />
+            </div>
+          </div>
+          <div>
+            <span className={label}>Date limite *</span>
+            <div className="mb-2 flex gap-2" role="radiogroup" aria-label="Type de date">
+              {(["dlc", "ddm"] as const).map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={inKind === k} onClick={() => setInKind(k)} className={`h-[44px] flex-1 rounded-2xl border-2 text-[14px] font-bold ${inKind === k ? "border-[var(--navy-deep)] bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[var(--border)] text-[var(--slate)]"}`}>
+                  {k === "dlc" ? "DLC (à consommer jusqu'au)" : "DDM (de préférence avant)"}
+                </button>
+              ))}
+            </div>
+            <input type="date" className={field} value={inDate} onChange={(e) => setInDate(e.target.value)} />
+          </div>
+          {inKgCalc > 0 && (
+            <div className="rounded-xl bg-[var(--input-bg)] px-3.5 py-2.5 text-[13px] text-[var(--navy)]">
+              Total : <strong>{inKgCalc} kg</strong> ({inColis} colis × {inUpc} unités × {inGram} g)
+            </div>
+          )}
           <button type="button" disabled={busy} onClick={saveIn} className="h-[58px] rounded-2xl bg-[var(--good)] font-display text-[19px] font-bold text-white disabled:opacity-50">{busy ? "Enregistrement…" : "Enregistrer l'entrée"}</button>
         </div>
       )}
@@ -249,19 +298,28 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
               <div key={l.uid} className="flex flex-col gap-2 rounded-2xl bg-[var(--input-bg)] p-3">
                 <select className={field} value={l.productId} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, productId: e.target.value } : x)))}>
                   <option value="">Produit…</option>
-                  {items.filter((x) => x.colis > 0).map((x) => <option key={x.id} value={x.id}>{x.name} ({x.colis} dispo)</option>)}
+                  {items.filter((x) => x.colis > 0).map((x) => <option key={x.id} value={x.id}>{x.name} ({x.colis * x.upc} unités)</option>)}
                 </select>
                 <div className="flex items-center gap-2">
-                  <input type="number" inputMode="numeric" min={1} className={`${field} text-center font-display !text-[22px] font-black`} value={l.colis} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, colis: e.target.value } : x)))} placeholder="Colis" />
+                  <input type="number" inputMode="numeric" min={1} className={`${field} text-center font-display !text-[22px] font-black`} value={l.units} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, units: e.target.value } : x)))} placeholder="Unités" />
                   {lines.length > 1 && <button type="button" onClick={() => setLines(lines.filter((_, k) => k !== i))} aria-label="Retirer" className="flex h-[52px] w-[52px] flex-none items-center justify-center rounded-2xl bg-[var(--critical-bg)] text-[22px] text-[var(--critical)]">×</button>}
                 </div>
-                {it && <span className="text-[12px] text-[var(--slate)]">{it.upc} unité(s) par colis · {it.colis} colis disponibles</span>}
+                {it && (() => {
+                  const n = parseInt(l.units, 10) || 0;
+                  const colis = n > 0 ? Math.ceil(n / Math.max(1, it.upc)) : 0;
+                  return (
+                    <span className="text-[12px] text-[var(--slate)]">
+                      {it.upc} unité(s) par colis · {it.colis} colis ({it.colis * it.upc} unités) disponibles
+                      {colis > 0 && <strong className={`mt-0.5 block text-[13px] ${colis > it.colis ? "text-[var(--critical)]" : "text-[var(--navy)]"}`}>→ {colis} colis à sortir ({colis * it.upc} unités){colis * it.upc !== n ? ` : colis entiers, arrondi au-dessus de ${n}` : ""}</strong>}
+                    </span>
+                  );
+                })()}
               </div>
             );
           })}
-          <button type="button" onClick={() => setLines([...lines, { uid: uid(), productId: "", colis: "" }])} className="h-[52px] rounded-2xl border-2 border-dashed border-[#b97600] text-[15px] font-bold text-[#b97600]">+ Ajouter un produit</button>
+          <button type="button" onClick={() => setLines([...lines, { uid: uid(), productId: "", units: "" }])} className="h-[52px] rounded-2xl border-2 border-dashed border-[#b97600] text-[15px] font-bold text-[#b97600]">+ Ajouter un produit</button>
           <button type="button" disabled={busy} onClick={saveOut} className="h-[58px] rounded-2xl bg-[#b97600] font-display text-[19px] font-bold text-white disabled:opacity-50">{busy ? "Planification…" : "Planifier la sortie"}</button>
-          <p className="text-center text-[12px] text-[var(--slate)]">Deux arrêts sont créés le jour choisi : la prise au dépôt, puis la dépose chez le destinataire. Le stock baisse quand tu confirmes la prise.</p>
+          <p className="text-center text-[12px] text-[var(--slate)]">Indique des unités : les colis à sortir sont calculés (colis entiers). Deux arrêts sont créés le jour choisi : la prise au dépôt, puis la dépose chez le destinataire. Le stock baisse quand tu confirmes la prise.</p>
         </div>
       )}
 
@@ -310,7 +368,7 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
                     </div>
                   </div>
                   <div>
-                    <span className={label}>Date limite (facultatif)</span>
+                    <span className={label}>Date limite *</span>
                     <div className="mb-2 flex gap-2" role="radiogroup" aria-label="Type de date">
                       {(["dlc", "ddm"] as const).map((k) => (
                         <button key={k} type="button" role="radio" aria-checked={form.kind === k} onClick={() => setForm({ ...form, kind: k })} className={`h-[44px] flex-1 rounded-2xl border-2 text-[14px] font-bold ${form.kind === k ? "border-[var(--navy-deep)] bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[var(--border)] text-[var(--slate)]"}`}>

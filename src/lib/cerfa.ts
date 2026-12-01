@@ -130,10 +130,40 @@ export const parisYmd = (d: Date | string) => new Date(d).toLocaleDateString("sv
 
 export const fmtLongDate = (iso: string) => new Date(iso.length > 10 ? iso : iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" });
 
-/** Texte du mail, modifiable avant l'envoi manuel ; le même est utilisé pour l'envoi automatique. */
-export function defaultCerfaMessage(amount: number | string, issuedAt: string | null): string {
+const MONTHS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const dayLongFr = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" });
+const dayFr = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" });
+const lastDayOf = (y: number, m: number) => new Date(y, m, 0).getDate(); // m = mois de 1 à 12
+
+/** À quoi correspond un Cerfa, en une phrase : « lors de la collecte du jeudi 12 novembre 2026 », « au titre du mois de novembre 2026 »,
+ * « au titre de l'année 2026 »… `periodStart` / `periodEnd` : la période d'un Cerfa automatique ; `dates` : les dates de collecte des documents. */
+export function cerfaPeriodPhrase(o: { periodStart?: string | null; periodEnd?: string | null; dates?: string[] }): string {
+  const dates = Array.from(new Set(o.dates ?? [])).sort();
+  const ps = o.periodStart, pe = o.periodEnd;
+  if (ps && pe) {
+    if (ps === pe) return `lors de la collecte du ${dayLongFr(ps)}`;
+    const [y1, m1, d1] = ps.split("-").map(Number);
+    const [y2, m2, d2] = pe.split("-").map(Number);
+    if (y1 === y2 && d1 === 1 && m1 === 1 && m2 === 12 && d2 === 31) return `au titre de l'année ${y1}`;
+    if (y1 === y2 && d1 === 1 && m1 === m2 && d2 === lastDayOf(y2, m2)) return `au titre du mois de ${MONTHS_FR[m1 - 1]} ${y1}`;
+    if (y1 === y2 && d1 === 1 && (m1 - 1) % 3 === 0 && m2 === m1 + 2 && d2 === lastDayOf(y2, m2)) {
+      const q = (m1 - 1) / 3 + 1;
+      return `au titre du ${q === 1 ? "1er" : q + "e"} trimestre ${y1}`;
+    }
+    return `au titre des collectes du ${dayFr(ps)} au ${dayFr(pe)}`;
+  }
+  if (dates.length === 1) return `lors de la collecte du ${dayLongFr(dates[0])}`;
+  if (dates.length > 1) return `au titre des ${dates.length} collectes du ${dayFr(dates[0])} au ${dayFr(dates[dates.length - 1])}`;
+  return "";
+}
+
+/** Texte du mail, modifiable avant l'envoi manuel ; le même est utilisé pour l'envoi automatique.
+ * `phrase` : à quoi correspond le Cerfa (voir cerfaPeriodPhrase) ; `spaceUrl` : l'adresse de l'espace partenaire. */
+export function defaultCerfaMessage(amount: number | string, issuedAt: string | null, extra?: { phrase?: string; spaceUrl?: string }): string {
   const when = issuedAt ? ` Il a été émis le ${fmtLongDate(issuedAt)}.` : "";
-  return `Bonjour,\n\nVeuillez trouver ci-joint votre reçu fiscal (Cerfa) d'un montant de ${fmtEuro(amount)} pour vos dons de produits à Linkee.${when}\n\nMerci pour votre engagement contre le gaspillage alimentaire !\n\nL'équipe Linkee`;
+  const phrase = extra?.phrase ? ` ${extra.phrase}` : "";
+  const space = extra?.spaceUrl ? `\n\nVotre espace partenaire : ${extra.spaceUrl}\nDepuis cet espace, vous pilotez tout : retrouver vos Cerfa, déclarer un don, demander ou annuler une collecte.` : "";
+  return `Bonjour,\n\nVeuillez trouver ci-joint votre reçu fiscal (Cerfa) d'un montant de ${fmtEuro(amount)} pour vos dons de produits à Linkee${phrase}.${when}${space}\n\nMerci pour votre engagement contre le gaspillage alimentaire !\n\nL'équipe Linkee`;
 }
 
 export type CerfaMailRow = { id: string; request_id: string; to_email: string; mode: "manuel" | "auto"; status: "envoye" | "erreur"; error: string | null; sent_at: string };

@@ -1,7 +1,7 @@
 import { createClient as createAdminClient, type SupabaseClient } from "@supabase/supabase-js";
 import nodemailer from "nodemailer";
 import { promises as dnsPromises } from "dns";
-import { areEmails, defaultCerfaMessage, splitEmails } from "@/lib/cerfa";
+import { areEmails, cerfaPeriodPhrase, defaultCerfaMessage, splitEmails } from "@/lib/cerfa";
 
 // Envoi d'un Cerfa émis par mail. SERVEUR UNIQUEMENT : utilise la clé de service et les identifiants d'envoi.
 // Deux moyens d'envoi, au choix (le premier configuré est utilisé) :
@@ -91,7 +91,31 @@ export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 type Result = { ok: true; to: string } | { ok: false; error: string; code: "not_configured" | "invalid" | "not_found" | "not_issued" | "provider" };
 
 /** Envoie le Cerfa PDF d'une demande émise ; enregistre le résultat dans cerfa_mails. */
-export async function sendCerfaMail(opts: { admin: SupabaseClient; requestId: string; to: string; message?: string; mode: "manuel" | "auto"; sentBy: string | null }): Promise<Result> {
+type Rel<T> = T | T[] | null;
+const one = <T,>(v: Rel<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
+
+/** À quoi correspond ce Cerfa (jour de collecte, mois, année…), lu dans la base ; vide si on ne sait pas le dire. */
+async function periodPhraseOf(admin: SupabaseClient, requestId: string): Promise<string> {
+  const { data } = await admin
+    .from("cerfa_requests")
+    .select("period_start,period_end,cerfa_request_documents(active,documents(doc_date)),cerfa_request_declarations(active,partner_declarations(don_date,collectes(scheduled_date))),cerfa_request_collectes(active,collectes(scheduled_date))")
+    .eq("id", requestId)
+    .maybeSingle();
+  if (!data) return "";
+  const x = data as unknown as {
+    period_start: string | null; period_end: string | null;
+    cerfa_request_documents: { active: boolean; documents: Rel<{ doc_date: string | null }> }[] | null;
+    cerfa_request_declarations: { active: boolean; partner_declarations: Rel<{ don_date: string | null; collectes: Rel<{ scheduled_date: string }> }> }[] | null;
+    cerfa_request_collectes: { active: boolean; collectes: Rel<{ scheduled_date: string }> }[] | null;
+  };
+  const dates: string[] = [];
+  for (const d of x.cerfa_request_documents ?? []) { const v = one(d.documents)?.doc_date; if (d.active && v) dates.push(v); }
+  for (const d of x.cerfa_request_declarations ?? []) { const pd = one(d.partner_declarations); const v = one(pd?.collectes ?? null)?.scheduled_date ?? pd?.don_date; if (d.active && v) dates.push(v); }
+  for (const d of x.cerfa_request_collectes ?? []) { const v = one(d.collectes)?.scheduled_date; if (d.active && v) dates.push(v); }
+  return cerfaPeriodPhrase({ periodStart: x.period_start, periodEnd: x.period_end, dates });
+}
+
+export async function sendCerfaMail(opts: { admin: SupabaseClient; requestId: string; to: string; message?: string; mode: "manuel" | "auto"; sentBy: string | null; appUrl?: string }): Promise<Result> {
   const { admin, requestId, mode, sentBy } = opts;
   const list = splitEmails(opts.to); // un seul mail pour toutes les adresses
   const to = list.join(", ");
@@ -115,7 +139,9 @@ export async function sendCerfaMail(opts: { admin: SupabaseClient; requestId: st
     return { ok: false, error: msg, code: "provider" };
   }
   const content = Buffer.from(await file.data.arrayBuffer()).toString("base64");
-  const text = (opts.message ?? "").trim() || defaultCerfaMessage(r.total_value, r.issued_at);
+  const appUrl = (opts.appUrl || process.env.APP_URL || "").replace(/\/+$/, "");
+  const phrase = (opts.message ?? "").trim() ? "" : await periodPhraseOf(admin, requestId).catch(() => "");
+  const text = (opts.message ?? "").trim() || defaultCerfaMessage(r.total_value, r.issued_at, { phrase, spaceUrl: appUrl ? `${appUrl}/espace-partenaire` : undefined });
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a18">${esc(text).replace(/\n/g, "<br>")}</div>`;
   const filename = (r.cerfa_name || `Cerfa-${partner}.pdf`).replace(/[^\w.\- ()]/g, "_");
 

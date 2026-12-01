@@ -6,7 +6,7 @@ import { useCity } from "@/components/admin/CityContext";
 import { isSuper } from "@/lib/roles";
 import { openDocument } from "@/lib/documents";
 import { cerfaDatePart, cerfaFileName, readOrderNumber } from "@/lib/cerfaName";
-import { CERFA_STATUS_LABEL, CERFA_STATUS_STYLE, cerfaAutoSendOf, cerfaDefaultRecipient, cerfaRecipients, cerfaTargets, defaultCerfaMessage, fmtEuro, fmtLongDate, areEmails, openCerfa, type CerfaMailRow, type CerfaRecipient, type CerfaStatus } from "@/lib/cerfa";
+import { CERFA_STATUS_LABEL, CERFA_STATUS_STYLE, cerfaPeriodPhrase, cerfaAutoSendOf, cerfaDefaultRecipient, cerfaRecipients, cerfaTargets, defaultCerfaMessage, fmtEuro, fmtLongDate, areEmails, openCerfa, type CerfaMailRow, type CerfaRecipient, type CerfaStatus } from "@/lib/cerfa";
 
 type Rel<T> = T | T[] | null;
 type Row = {
@@ -271,7 +271,13 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
     // plusieurs contacts cochés « Reçoit les Cerfa » : un seul mail à tous, proposé en premier
     const options = [...(targets.length > 1 ? [{ email: targets.map((t) => t.email).join(", "), label: "Tous les contacts cochés" }] : []), ...cerfaRecipients(fiche)];
     const def = cerfaDefaultRecipient(fiche);
-    setMailDlg({ row, to: def?.email ?? "", custom: !def, message: defaultCerfaMessage(row.total_value, row.issued_at), options, busy: false, error: null });
+        const dates = [
+      ...(row.cerfa_request_documents ?? []).flatMap((d) => (first(d.documents)?.doc_date ? [first(d.documents)!.doc_date as string] : [])),
+      ...(row.cerfa_request_declarations ?? []).flatMap((d) => { const dc = first(d.partner_declarations); const v = first(dc?.collectes ?? null)?.scheduled_date; return v ? [v] : []; }),
+      ...(row.cerfa_request_collectes ?? []).flatMap((c) => (first(c.collectes)?.scheduled_date ? [first(c.collectes)!.scheduled_date] : [])),
+    ];
+    const phrase = cerfaPeriodPhrase({ periodStart: row.period_start, periodEnd: row.period_end, dates });
+    setMailDlg({ row, to: def?.email ?? "", custom: !def, message: defaultCerfaMessage(row.total_value, row.issued_at, { phrase, spaceUrl: `${window.location.origin}/espace-partenaire` }), options, busy: false, error: null });
   }
   async function sendMail() {
     if (!mailDlg || !areEmails(mailDlg.to)) return;

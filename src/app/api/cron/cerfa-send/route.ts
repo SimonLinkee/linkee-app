@@ -36,7 +36,7 @@ export async function GET(request: Request) {
       failed++;
       continue;
     }
-    const res = await sendCerfaMail({ admin, requestId: r.id, to: to.email, mode: "auto", sentBy: null });
+    const res = await sendCerfaMail({ admin, requestId: r.id, to: to.email, mode: "auto", sentBy: null, appUrl: new URL(request.url).origin });
     if (res.ok) done++;
     else failed++;
   }

@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   const to = cerfaDefaultRecipient(fiche);
   if (!to) return NextResponse.json({ error: "Aucune adresse e-mail n'est renseignée sur la fiche du partenaire.", sent: false }, { status: 400 });
 
-  const r = await sendCerfaMail({ admin, requestId: req.id as string, to: to.email, mode: "auto", sentBy: auth.user.id });
+  const r = await sendCerfaMail({ admin, requestId: req.id as string, to: to.email, mode: "auto", sentBy: auth.user.id, appUrl: new URL(request.url).origin });
   if (!r.ok) return NextResponse.json({ error: r.error, code: r.code, sent: false }, { status: r.code === "not_configured" ? 503 : r.code === "provider" ? 502 : 400 });
   return NextResponse.json({ ok: true, sent: true, to: r.to });
 }
