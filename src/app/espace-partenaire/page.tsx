@@ -507,11 +507,18 @@ export default function EspacePartenairePage() {
     return out;
   }, [partnerRows, colRows, todayIso]);
   const site = sites[siteKey];
-  async function cancelCollecte(id: string, label: string) {
-    if (!window.confirm(`Annuler la collecte du ${label} ?`)) return;
-    const { error } = await supabase.rpc("partner_cancel_collecte", { p_collecte: id });
-    if (error) return showToast(error.message);
+  const [cancelDlg, setCancelDlg] = useState<{ id: string; label: string; motif: string; busy: boolean; error: string | null } | null>(null);
+  function cancelCollecte(id: string, label: string) {
+    setCancelDlg({ id, label, motif: "", busy: false, error: null });
+  }
+  async function confirmCancel() {
+    if (!cancelDlg || cancelDlg.motif.trim().length < 3) return;
+    setCancelDlg({ ...cancelDlg, busy: true, error: null });
+    const { error } = await supabase.rpc("partner_cancel_collecte", { p_collecte: cancelDlg.id, p_motif: cancelDlg.motif.trim() });
+    if (error) return setCancelDlg((d) => (d ? { ...d, busy: false, error: error.message } : d));
+    const id = cancelDlg.id;
     setColRows((rows) => rows.map((r) => (r.id === id ? { ...r, status: "annule" } : r)));
+    setCancelDlg(null);
     showToast("Collecte annulée : votre antenne est prévenue.");
   }
 
@@ -729,6 +736,29 @@ export default function EspacePartenairePage() {
     );
   }
 
+  const cancelDlgEl = cancelDlg && (
+    <div className="fixed inset-0 z-[98] flex items-center justify-center bg-[rgba(0,10,30,0.45)] p-4 print:hidden" onClick={() => !cancelDlg.busy && setCancelDlg(null)}>
+      <div role="dialog" aria-modal="true" className="w-full max-w-[460px] rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-[var(--shadow)]" onClick={(e) => e.stopPropagation()}>
+        <h3 className="font-display text-[20px] font-black text-[var(--navy)]">Annuler la collecte</h3>
+        <p className="mb-3 text-[12.5px] text-[var(--slate)]">Collecte du {cancelDlg.label}. Votre antenne et le logisticien sont prévenus.</p>
+        <label className="mb-1 block text-[11px] font-bold tracking-[0.03em] text-[var(--slate)] uppercase">Motif de l&apos;annulation *</label>
+        <textarea
+          autoFocus
+          rows={3}
+          maxLength={300}
+          value={cancelDlg.motif}
+          onChange={(e) => setCancelDlg({ ...cancelDlg, motif: e.target.value })}
+          placeholder="Ex. fermeture exceptionnelle, rien à donner cette fois…"
+          className="w-full rounded-[13px] border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--navy)] outline-none focus:border-[var(--turquoise)]"
+        />
+        {cancelDlg.error && <div className="mt-2 rounded-lg bg-[var(--critical-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--critical)]">{cancelDlg.error}</div>}
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" disabled={cancelDlg.busy} onClick={() => setCancelDlg(null)} className="rounded-[40px] border-[1.5px] border-[var(--border)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--slate)]">Garder la collecte</button>
+          <button type="button" disabled={cancelDlg.busy || cancelDlg.motif.trim().length < 3} onClick={confirmCancel} className="rounded-[40px] bg-[var(--critical)] px-4 py-2 font-display text-[12.5px] font-bold text-white disabled:opacity-50">{cancelDlg.busy ? "Annulation…" : "Confirmer l'annulation"}</button>
+        </div>
+      </div>
+    </div>
+  );
   const toastEl = toast && <div className="fixed bottom-[22px] left-1/2 z-[99] max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-[14px] bg-[var(--navy-deep)] px-[18px] py-3 text-center text-[12.5px] font-semibold text-[var(--panel-fg)] shadow-[var(--shadow)] print:hidden">{toast}</div>;
 
   /* ---- Mobile simplified ---- */
@@ -796,6 +826,7 @@ export default function EspacePartenairePage() {
           </button>
         </div>
         {toastEl}
+        {cancelDlgEl}
       </div>
     );
   }
@@ -1130,6 +1161,7 @@ export default function EspacePartenairePage() {
         <div className="rounded-[10px] bg-[#001641] p-[9px] text-center text-[10px] font-semibold text-[#FDF4ED]">Certifié par Linkee · Conforme à la loi AGEC · www.linkee.co</div>
       </div>
       {toastEl}
+      {cancelDlgEl}
     </div>
   );
 }

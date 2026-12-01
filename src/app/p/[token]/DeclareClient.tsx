@@ -117,17 +117,21 @@ function Home({ token, info, go }: { token: string; info: Info; go: (v: View) =>
   const [cancelled, setCancelled] = useState<string[]>([]);
   const [cancelMsg, setCancelMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [cancelBusy, setCancelBusy] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null); // la collecte dont on saisit le motif d'annulation
+  const [motif, setMotif] = useState("");
   const upcoming = info.upcoming.filter((c) => !cancelled.includes(c.id));
   const next = upcoming[0];
   async function cancel(c: Coll) {
-    if (!window.confirm(`Annuler la collecte du ${dayLabel(c.date)}${c.time ? ` à ${hm(c.time)}` : ""} ?`)) return;
+    if (motif.trim().length < 3) return setCancelMsg({ ok: false, text: "Indiquez le motif de l'annulation." });
     setCancelBusy(c.id);
     setCancelMsg(null);
-    const r = await fetch(`/api/p/${token}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collecteId: c.id }) }).catch(() => null);
+    const r = await fetch(`/api/p/${token}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collecteId: c.id, motif: motif.trim() }) }).catch(() => null);
     setCancelBusy(null);
     const j = r ? await r.json().catch(() => ({})) : {};
     if (!r || !r.ok) return setCancelMsg({ ok: false, text: j.error ?? `Annulation impossible : vérifiez votre connexion ou écrivez-nous au ${CANCEL_PHONE}.` });
     setCancelled((x) => [...x, c.id]);
+    setAsking(null);
+    setMotif("");
     setCancelMsg({ ok: true, text: `La collecte du ${dayLabel(c.date)} est annulée. Votre antenne est prévenue.` });
   }
   const days = info.creneaux ? CRENEAUX_DAYS.flatMap((d) => (info.creneaux![d.k] ?? []).map((s) => ({ d: d.l, h: `${hm(s.open)} – ${hm(s.close)}`, p: s.weekParity }))) : [];
@@ -163,17 +167,31 @@ function Home({ token, info, go }: { token: string; info: Info; go: (v: View) =>
           <h2 className="mb-1.5 text-[11px] font-bold tracking-[0.07em] text-[var(--slate)] uppercase">Vos prochaines collectes</h2>
           {cancelMsg && <div className={`mb-2 rounded-xl px-3 py-2 text-[13px] font-semibold ${cancelMsg.ok ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--critical-bg)] text-[var(--critical)]"}`}>{cancelMsg.text}</div>}
           {upcoming.map((c) => (
-            <div key={c.id} className="flex items-center gap-2.5 border-b border-[var(--border)] py-2 last:border-b-0">
-              <span className="min-w-0 flex-1 text-[14px]">
-                <b className="block first-letter:uppercase">{dayLabel(c.date)}</b>
-                <span className="text-[13px] text-[var(--slate)]">{c.time ? `vers ${hm(c.time)}` : "horaire à confirmer"}</span>
-              </span>
-              {c.cancellable ? (
-                <button type="button" disabled={cancelBusy === c.id} onClick={() => cancel(c)} className="min-h-[40px] flex-none rounded-[40px] border-[1.5px] border-[var(--critical)] px-3.5 text-[13px] font-bold text-[var(--critical)] disabled:opacity-50">
-                  {cancelBusy === c.id ? "…" : "Annuler"}
-                </button>
-              ) : (
-                <span className="flex-none text-right text-[11.5px] text-[var(--slate)]">annulation en ligne<br />impossible</span>
+            <div key={c.id} className="border-b border-[var(--border)] py-2 last:border-b-0">
+              <div className="flex items-center gap-2.5">
+                <span className="min-w-0 flex-1 text-[14px]">
+                  <b className="block first-letter:uppercase">{dayLabel(c.date)}</b>
+                  <span className="text-[13px] text-[var(--slate)]">{c.time ? `vers ${hm(c.time)}` : "horaire à confirmer"}</span>
+                </span>
+                {c.cancellable ? (
+                  <button type="button" onClick={() => { setAsking(asking === c.id ? null : c.id); setMotif(""); setCancelMsg(null); }} className="min-h-[40px] flex-none rounded-[40px] border-[1.5px] border-[var(--critical)] px-3.5 text-[13px] font-bold text-[var(--critical)]">
+                    Annuler
+                  </button>
+                ) : (
+                  <span className="flex-none text-right text-[11.5px] text-[var(--slate)]">annulation en ligne<br />impossible</span>
+                )}
+              </div>
+              {asking === c.id && (
+                <div className="mt-2 rounded-[12px] bg-[var(--critical-bg)] p-3">
+                  <label className={labelCls}>Motif de l&apos;annulation *</label>
+                  <textarea rows={2} value={motif} onChange={(e) => setMotif(e.target.value)} maxLength={300} placeholder="Ex. fermeture exceptionnelle, rien à donner cette fois…" className={fieldCls} autoFocus />
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" disabled={cancelBusy === c.id || motif.trim().length < 3} onClick={() => cancel(c)} className="min-h-[42px] rounded-[40px] bg-[var(--critical)] px-4 text-[13px] font-bold text-white disabled:opacity-50">
+                      {cancelBusy === c.id ? "…" : "Confirmer l'annulation"}
+                    </button>
+                    <button type="button" onClick={() => { setAsking(null); setMotif(""); }} className="min-h-[42px] rounded-[40px] border-[1.5px] border-[var(--border)] px-4 text-[13px] font-bold text-[var(--slate)]">Garder la collecte</button>
+                  </div>
+                </div>
               )}
             </div>
           ))}
