@@ -4,8 +4,9 @@
 -- Circuit (partenaires qui ne sont PAS des boulangeries) :
 --   1) Le partenaire dépose un « justificatif de don » (BL, facture…) en indiquant OBLIGATOIREMENT sa date de collecte et son montant.
 --      Colonnes documents.doc_date (date de collecte) et documents.don_amount (montant ; non vide = justificatif de don).
---   2) Fréquence « ponctuel » : une demande de Cerfa est créée pour CHAQUE justificatif, dès que la collecte de ce jour-là est
---      validée par le logisticien (tout de suite s'il n'y a aucune collecte prévue ce jour-là).
+--   2) Fréquence « ponctuel » : une demande de Cerfa est créée pour CHAQUE justificatif, dès que l'appli constate qu'une collecte de
+--      ce partenaire ce jour-là a bien été VALIDÉE par le logisticien (sans collecte validée ce jour-là, le justificatif attend et
+--      l'antenne est prévenue).
 --      Fréquence mensuelle / trimestrielle / annuelle (annuelle par défaut quand rien n'est défini) : une seule demande par période
 --      terminée, avec le total, le nombre et le nom des documents, créée quand toutes les collectes de la période sont validées.
 --   3) Le Responsable d'antenne valide (ou refuse) ; la Comptabilité émet le Cerfa ; il part par mail (comme avant).
@@ -52,15 +53,25 @@ create or replace function public.cerfa_freq_of(p_fiche jsonb, p_category text) 
 update public.partners set fiche = coalesce(fiche, '{}'::jsonb) || '{"cerfaFrequency":"annuel"}'::jsonb
  where deleted_at is null and coalesce(category, '') ~* 'boulang' and coalesce(fiche->>'cerfaFrequency', '') <> 'annuel';
 
--- Une collecte de ce partenaire ce jour-là n'est pas encore validée par le logisticien : on attend.
+-- Aucune collecte de ce partenaire n'a été validée par le logisticien ce jour-là : le justificatif attend.
 create or replace function public._don_blocked(p_partner uuid, p_day date) returns boolean
   language sql stable security definer set search_path = public as $$
-  select exists (
+  select not exists (
+    select 1 from public.collectes c
+     where c.partner_id = p_partner and c.scheduled_date = p_day and c.source = 'planning'
+       and c.kind in ('partner', 'exceptionnel', 'demande_client') and c.status = 'collecte'
+  ) $$;
+revoke all on function public._don_blocked(uuid, date) from public;
+
+-- Pourquoi il attend : « collecte_non_validee » (une collecte est prévue mais pas encore validée) ou « aucune_collecte » (rien ce jour-là : date à vérifier).
+create or replace function public._don_reason(p_partner uuid, p_day date) returns text
+  language sql stable security definer set search_path = public as $$
+  select case when exists (
     select 1 from public.collectes c
      where c.partner_id = p_partner and c.scheduled_date = p_day and c.source = 'planning'
        and c.kind in ('partner', 'exceptionnel', 'demande_client') and c.status = 'todo'
-  ) $$;
-revoke all on function public._don_blocked(uuid, date) from public;
+  ) then 'collecte_non_validee' else 'aucune_collecte' end $$;
+revoke all on function public._don_reason(uuid, date) from public;
 
 -- 3) Notifications : demandes automatiques ; plus de message au partenaire quand l'antenne refuse -------------------------
 create or replace function public.trg_notify_cerfa() returns trigger
@@ -132,7 +143,7 @@ begin
     if public._don_blocked(pr.partner_id, pr.doc_date) then
       insert into public.cerfa_periods (partner_id, period_start, period_end, city_id, status, missing, checked_at)
         values (pr.partner_id, pr.doc_date, pr.doc_date, pr.city_id, 'attente',
-                jsonb_build_array(jsonb_build_object('date', pr.doc_date, 'reason', 'collecte_non_validee')), now())
+                jsonb_build_array(jsonb_build_object('date', pr.doc_date, 'reason', public._don_reason(pr.partner_id, pr.doc_date))), now())
         on conflict (partner_id, period_start) do update set status = 'attente', missing = excluded.missing, checked_at = now(), request_id = null;
       v_wait := v_wait + 1;
       continue;
@@ -164,7 +175,7 @@ begin
        order by s.ps
     loop
       -- collectes de la période pas encore validées : la période attend
-      select coalesce(jsonb_agg(jsonb_build_object('date', t.dd, 'reason', 'collecte_non_validee') order by t.dd), '[]'::jsonb) into v_missing
+      select coalesce(jsonb_agg(jsonb_build_object('date', t.dd, 'reason', public._don_reason(pr.partner_id, t.dd)) order by t.dd), '[]'::jsonb) into v_missing
         from (
           select distinct d.doc_date as dd from public.documents d
            where d.partner_id = pr.partner_id and d.don_amount is not null and d.doc_date between per.ps and per.pe
@@ -322,7 +333,7 @@ begin
   for c in select city_id, count(*) as n from public.cerfa_periods where status = 'attente' group by city_id loop
     for u in select * from public.admin_recipients(c.city_id) loop
       perform public.notify(u, c.city_id, 'cerfa', 'Cerfa en attente : des collectes à compléter',
-        c.n || ' demande(s) de Cerfa attendent des collectes non validées ou des valeurs à compléter avant d''être créées. Voir l''onglet Cerfa.',
+        c.n || ' demande(s) de Cerfa attendent une collecte à valider (ou une date de justificatif à vérifier) ou des valeurs à compléter avant d''être créées. Voir l''onglet Cerfa.',
         '/comptabilite', 'cerfa-wait:' || c.city_id || ':' || to_char(p_today, 'IYYY-IW'));
     end loop;
   end loop;
