@@ -26,14 +26,14 @@ type Row = {
   cerfa_request_collectes?: { value: number | string; active: boolean; collectes: Rel<{ scheduled_date: string }> }[] | null;
   partners: Rel<{ name: string; fiche: Record<string, unknown> | null }>;
   cities: Rel<{ name: string }>;
-  cerfa_request_documents: { document_id: string; active?: boolean; documents: Rel<{ name: string; storage_path: string; don_amount?: number | string | null; doc_date?: string | null }> }[] | null;
+  cerfa_request_documents: { document_id: string; active?: boolean; documents: Rel<{ name: string; storage_path: string; don_amount?: number | string | null; doc_date?: string | null; collectes?: Rel<{ scheduled_date: string }> }> }[] | null;
   // déclarations faites depuis le lien / QR code et comptées dans la demande (migration 094)
   cerfa_request_declarations?: { declaration_id: string; value: number | string; active: boolean; partner_declarations: Rel<{ created_at: string; note: string | null; collectes: Rel<{ scheduled_date: string }> }> }[] | null;
 };
 const SELECT_BASE = "id,partner_id,city_id,total_value,status,refusal_comment,created_at,issued_at,cerfa_path,cerfa_name,partners(name,fiche),cities(name),cerfa_request_documents(document_id,documents(name,storage_path))";
 const SELECT_087 = SELECT_BASE + ",period_start,period_end,auto,cerfa_request_collectes(value,active,collectes(scheduled_date))";
 // migration 092 : montant et date de chaque justificatif de don
-const SELECT_092 = SELECT_087.replace("cerfa_request_documents(document_id,documents(name,storage_path))", "cerfa_request_documents(document_id,active,documents(name,storage_path,don_amount,doc_date))");
+const SELECT_092 = SELECT_087.replace("cerfa_request_documents(document_id,documents(name,storage_path))", "cerfa_request_documents(document_id,active,documents(name,storage_path,don_amount,doc_date,collectes(scheduled_date)))");
 
 const SELECT = SELECT_092 + ",cerfa_request_declarations(declaration_id,value,active,partner_declarations(created_at,note,collectes(scheduled_date)))";
 
@@ -272,7 +272,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
     const options = [...(targets.length > 1 ? [{ email: targets.map((t) => t.email).join(", "), label: "Tous les contacts cochés" }] : []), ...cerfaRecipients(fiche)];
     const def = cerfaDefaultRecipient(fiche);
         const dates = [
-      ...(row.cerfa_request_documents ?? []).flatMap((d) => (first(d.documents)?.doc_date ? [first(d.documents)!.doc_date as string] : [])),
+      ...(row.cerfa_request_documents ?? []).flatMap((d) => { const doc = first(d.documents); const v = doc?.doc_date ?? first(doc?.collectes ?? null)?.scheduled_date; return v ? [v] : []; }),
       ...(row.cerfa_request_declarations ?? []).flatMap((d) => { const dc = first(d.partner_declarations); const v = first(dc?.collectes ?? null)?.scheduled_date; return v ? [v] : []; }),
       ...(row.cerfa_request_collectes ?? []).flatMap((c) => (first(c.collectes)?.scheduled_date ? [first(c.collectes)!.scheduled_date] : [])),
     ];

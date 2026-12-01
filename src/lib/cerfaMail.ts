@@ -98,18 +98,18 @@ const one = <T,>(v: Rel<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v)
 async function periodPhraseOf(admin: SupabaseClient, requestId: string): Promise<string> {
   const { data } = await admin
     .from("cerfa_requests")
-    .select("period_start,period_end,cerfa_request_documents(active,documents(doc_date)),cerfa_request_declarations(active,partner_declarations(don_date,collectes(scheduled_date))),cerfa_request_collectes(active,collectes(scheduled_date))")
+    .select("period_start,period_end,cerfa_request_documents(active,documents(doc_date,collectes(scheduled_date))),cerfa_request_declarations(active,partner_declarations(don_date,collectes(scheduled_date))),cerfa_request_collectes(active,collectes(scheduled_date))")
     .eq("id", requestId)
     .maybeSingle();
   if (!data) return "";
   const x = data as unknown as {
     period_start: string | null; period_end: string | null;
-    cerfa_request_documents: { active: boolean; documents: Rel<{ doc_date: string | null }> }[] | null;
+    cerfa_request_documents: { active: boolean; documents: Rel<{ doc_date: string | null; collectes: Rel<{ scheduled_date: string }> }> }[] | null;
     cerfa_request_declarations: { active: boolean; partner_declarations: Rel<{ don_date: string | null; collectes: Rel<{ scheduled_date: string }> }> }[] | null;
     cerfa_request_collectes: { active: boolean; collectes: Rel<{ scheduled_date: string }> }[] | null;
   };
   const dates: string[] = [];
-  for (const d of x.cerfa_request_documents ?? []) { const v = one(d.documents)?.doc_date; if (d.active && v) dates.push(v); }
+  for (const d of x.cerfa_request_documents ?? []) { const doc = one(d.documents); const v = doc?.doc_date ?? one(doc?.collectes ?? null)?.scheduled_date; if (d.active && v) dates.push(v); }
   for (const d of x.cerfa_request_declarations ?? []) { const pd = one(d.partner_declarations); const v = one(pd?.collectes ?? null)?.scheduled_date ?? pd?.don_date; if (d.active && v) dates.push(v); }
   for (const d of x.cerfa_request_collectes ?? []) { const v = one(d.collectes)?.scheduled_date; if (d.active && v) dates.push(v); }
   return cerfaPeriodPhrase({ periodStart: x.period_start, periodEnd: x.period_end, dates });

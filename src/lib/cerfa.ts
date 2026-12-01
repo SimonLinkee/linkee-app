@@ -135,25 +135,25 @@ const dayLongFr = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateStrin
 const dayFr = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" });
 const lastDayOf = (y: number, m: number) => new Date(y, m, 0).getDate(); // m = mois de 1 à 12
 
-/** Quand les dons ont été collectés, à placer après « pour vos dons » : « collectés le jeudi 12 novembre 2026 », « collectés en novembre 2026 »,
- * « collectés en 2026 »… `periodStart` / `periodEnd` : la période d'un Cerfa automatique ; `dates` : les dates de collecte des documents. */
+/** Quand les dons ont été faits, à placer après « pour vos dons faits à Linkee » : « lors de la collecte du jeudi 12 novembre 2026 », « en novembre 2026 »,
+ * « en 2026 »… `periodStart` / `periodEnd` : la période d'un Cerfa automatique ; `dates` : les dates de collecte des documents. */
 export function cerfaPeriodPhrase(o: { periodStart?: string | null; periodEnd?: string | null; dates?: string[] }): string {
   const dates = Array.from(new Set(o.dates ?? [])).sort();
   const ps = o.periodStart, pe = o.periodEnd;
   if (ps && pe) {
-    if (ps === pe) return `collectés le ${dayLongFr(ps)}`;
+    if (ps === pe) return `lors de la collecte du ${dayLongFr(ps)}`;
     const [y1, m1, d1] = ps.split("-").map(Number);
     const [y2, m2, d2] = pe.split("-").map(Number);
-    if (y1 === y2 && d1 === 1 && m1 === 1 && m2 === 12 && d2 === 31) return `collectés en ${y1}`;
-    if (y1 === y2 && d1 === 1 && m1 === m2 && d2 === lastDayOf(y2, m2)) return `collectés en ${MONTHS_FR[m1 - 1]} ${y1}`;
+    if (y1 === y2 && d1 === 1 && m1 === 1 && m2 === 12 && d2 === 31) return `en ${y1}`;
+    if (y1 === y2 && d1 === 1 && m1 === m2 && d2 === lastDayOf(y2, m2)) return `en ${MONTHS_FR[m1 - 1]} ${y1}`;
     if (y1 === y2 && d1 === 1 && (m1 - 1) % 3 === 0 && m2 === m1 + 2 && d2 === lastDayOf(y2, m2)) {
       const q = (m1 - 1) / 3 + 1;
-      return `collectés au ${q === 1 ? "1er" : q + "e"} trimestre ${y1}`;
+      return `au ${q === 1 ? "1er" : q + "e"} trimestre ${y1}`;
     }
-    return `collectés du ${dayFr(ps)} au ${dayFr(pe)}`;
+    return `du ${dayFr(ps)} au ${dayFr(pe)}`;
   }
-  if (dates.length === 1) return `collectés le ${dayLongFr(dates[0])}`;
-  if (dates.length > 1) return `collectés lors de ${dates.length} collectes, du ${dayFr(dates[0])} au ${dayFr(dates[dates.length - 1])}`;
+  if (dates.length === 1) return `lors de la collecte du ${dayLongFr(dates[0])}`;
+  if (dates.length > 1) return `lors de ${dates.length} collectes, du ${dayFr(dates[0])} au ${dayFr(dates[dates.length - 1])}`;
   return "";
 }
 
@@ -161,9 +161,9 @@ export function cerfaPeriodPhrase(o: { periodStart?: string | null; periodEnd?: 
  * `phrase` : à quoi correspond le Cerfa (voir cerfaPeriodPhrase) ; `spaceUrl` : l'adresse de l'espace partenaire. */
 export function defaultCerfaMessage(amount: number | string, issuedAt: string | null, extra?: { phrase?: string; spaceUrl?: string }): string {
   void issuedAt; // la date d'émission n'est plus rappelée dans le texte
-  const phrase = extra?.phrase ? extra.phrase : "de produits à Linkee";
+  const phrase = extra?.phrase ? ` ${extra.phrase}` : "";
   const space = extra?.spaceUrl ? `\n\nVotre espace partenaire : ${extra.spaceUrl}\nDepuis cet espace, vous pilotez tout : retrouver vos Cerfa, déclarer un don, demander ou annuler une collecte.` : "";
-  return `Bonjour,\n\nVeuillez trouver ci-joint votre reçu fiscal (Cerfa) d'un montant de ${fmtEuro(amount)} pour vos dons ${phrase}.${space}\n\nMerci pour votre engagement contre le gaspillage alimentaire !\n\nL'équipe Linkee`;
+  return `Bonjour,\n\nVeuillez trouver ci-joint votre reçu fiscal (Cerfa) d'un montant de ${fmtEuro(amount)} pour vos dons faits à Linkee${phrase}.${space}\n\nMerci pour votre engagement contre le gaspillage alimentaire !\n\nL'équipe Linkee`;
 }
 
 export type CerfaMailRow = { id: string; request_id: string; to_email: string; mode: "manuel" | "auto"; status: "envoye" | "erreur"; error: string | null; sent_at: string };
