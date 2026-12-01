@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { DOC_ACCEPT, DOC_SELECT, fmtSize, openDocument, uploadDocument, type DocRow } from "@/lib/documents";
-import type { CerfaStatus } from "@/lib/cerfa";
+import { fmtEuro, type CerfaStatus } from "@/lib/cerfa";
 import { signedUrls } from "@/lib/photos";
 
 type CollecteLite = { id: string; scheduled_date: string; source: string; status: string };
 type Owner = { partnerId: string; beneficiaryId?: undefined } | { partnerId?: undefined; beneficiaryId: string };
-/** Sélection de documents pour une demande de Cerfa (espace partenaire) : un document déjà pris dans une demande
- * active est grisé ("En demande" / "Cerfa émis") et ne peut ni être re-sélectionné ni supprimé. */
-export type CerfaSelection = { selected: string[]; locked: Record<string, CerfaStatus>; onToggle: (docId: string) => void };
+/** État des justificatifs vis-à-vis des demandes de Cerfa (espace partenaire) : un document pris dans une demande active
+ * est marqué "En demande" / "Cerfa émis" et ne peut plus être supprimé ; un document d'une demande refusée est signalé. */
+export type CerfaState = { locked: Record<string, CerfaStatus>; refused: string[]; onChanged: () => void };
 
 const fmtDay = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 const fmtDayFull = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -18,7 +18,7 @@ const SOURCE_LABEL: Record<string, string> = { admin: "l'admin", partenaire: "le
 
 /** "Mes documents" : dossier partagé entre Linkee et le partenaire OU le bénéficiaire (listing des produits,
  * conventions, attestations…). Un fichier déposé pour une structure n'est jamais visible d'une autre. */
-export default function PartnerDocuments({ role, cerfa, readOnly = false, ...owner }: Owner & { role: "admin" | "partenaire" | "beneficiaire"; cerfa?: CerfaSelection; readOnly?: boolean }) {
+export default function PartnerDocuments({ role, cerfa, readOnly = false, donEnabled = true, ...owner }: Owner & { role: "admin" | "partenaire" | "beneficiaire"; cerfa?: CerfaState; readOnly?: boolean; donEnabled?: boolean }) {
   const ownerId = owner.partnerId ?? owner.beneficiaryId!;
   const ownerCol = owner.partnerId ? "partner_id" : "beneficiary_id";
   const supabase = useMemo(() => createClient(), []);
@@ -27,9 +27,16 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
   const [collectes, setCollectes] = useState<CollecteLite[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
   const [collecteId, setCollecteId] = useState("");
+  // justificatif de don (partenaires, sauf boulangeries) : date de collecte + montant obligatoires, un fichier à la fois
+  const canDon = !!owner.partnerId && donEnabled;
+  const [kind, setKind] = useState<"don" | "autre">(canDon ? "don" : "autre");
+  const [docDate, setDocDate] = useState("");
+  const [amount, setAmount] = useState("");
+  const isDon = canDon && kind === "don";
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
 
   async function load() {
@@ -58,18 +65,40 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerId]);
 
+  const amountNum = Number(amount.replace(/\s/g, "").replace(",", "."));
+  /** Ce qui manque avant de pouvoir déposer un justificatif de don (null = prêt). */
+  const donMissing = !isDon ? null : !docDate ? "Indiquez d'abord la date de la collecte." : !(amountNum > 0) ? "Indiquez d'abord le montant du document (en euros)." : null;
+
   async function onFiles(files: File[]) {
+    setOk(null);
+    if (donMissing) return setMsg(donMissing);
     setBusy(true);
     setMsg(null);
     const added: DocRow[] = [];
+    // la collecte du Planning de ce jour-là (si elle existe) est rattachée automatiquement
+    const linked = isDon ? collecteId || collectes.find((c) => c.scheduled_date === docDate && c.source !== "manual")?.id || null : collecteId || null;
     for (const file of files) {
       try {
-        added.push(await uploadDocument(supabase, { partnerId: owner.partnerId, beneficiaryId: owner.beneficiaryId, file, source: role, userId, collecteId: collecteId || null }));
+        added.push(
+          await uploadDocument(supabase, {
+            partnerId: owner.partnerId, beneficiaryId: owner.beneficiaryId, file, source: role, userId, collecteId: linked,
+            ...(isDon ? { docDate, donAmount: amountNum } : {}),
+          }),
+        );
       } catch (e) {
         setMsg((e as Error).message);
       }
     }
-    if (added.length) setDocs((prev) => [...added, ...prev]);
+    if (added.length) {
+      setDocs((prev) => [...added, ...prev]);
+      if (isDon) {
+        setAmount("");
+        setDocDate("");
+        setCollecteId("");
+        setOk("Justificatif enregistré. Votre Cerfa est préparé automatiquement : rien d'autre à faire.");
+        cerfa?.onChanged();
+      }
+    }
     setBusy(false);
   }
 
@@ -117,19 +146,10 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
   const renderDoc = (d: DocRow) => {
           const lockedStatus = cerfa?.locked[d.id];
           const canDelete = (role === "admin" || d.source === role) && !lockedStatus && !readOnly && d.category !== "photo_collecte";
-          const col = collecteLabel(d.collecte_id);
+          const donAmt = d.don_amount != null ? Number(d.don_amount) : null;
+          const col = donAmt != null ? null : collecteLabel(d.collecte_id);
           return (
             <div key={d.id} className={`flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-3 ${lockedStatus ? "opacity-60" : ""}`}>
-              {cerfa && (
-                <input
-                  type="checkbox"
-                  aria-label={`Sélectionner ${d.name} pour un Cerfa`}
-                  disabled={!!lockedStatus}
-                  checked={!lockedStatus && cerfa.selected.includes(d.id)}
-                  onChange={() => cerfa.onToggle(d.id)}
-                  className="h-[17px] w-[17px] flex-none accent-[var(--navy-deep)] disabled:cursor-not-allowed"
-                />
-              )}
               <span className="flex h-9 w-9 flex-none items-center justify-center rounded-[10px] bg-[var(--track)] text-[var(--slate)]">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
                   <path d="M7 3 H14 L19 8 V21 H7 Z" />
@@ -147,6 +167,16 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
                   {d.team_only && <span className="rounded-[40px] bg-[var(--track)] px-2 py-px text-[10.5px] font-bold text-[var(--slate)]">🔒 Équipe uniquement</span>}
                   {d.category === "fichier_arret" && d.doc_date && <span className="rounded-[40px] bg-[var(--good-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--good)]">Arrêt du {fmtDay(d.doc_date)}</span>}
                   {col && <span className="rounded-[40px] bg-[var(--good-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--good)]">{col}</span>}
+                  {donAmt != null && (
+                    <span className="rounded-[40px] bg-[var(--good-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--good)]">
+                      Justificatif · {fmtEuro(donAmt)}{d.doc_date ? ` · collecte du ${fmtDay(d.doc_date)}` : ""}
+                    </span>
+                  )}
+                  {donAmt != null && !lockedStatus && (cerfa?.refused.includes(d.id) ? (
+                    <span className="rounded-[40px] bg-[var(--critical-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--critical)]">Demande refusée : votre antenne vous contactera</span>
+                  ) : (
+                    <span className="rounded-[40px] bg-[var(--track)] px-2 py-px text-[10.5px] font-bold text-[var(--slate)]">Cerfa à venir</span>
+                  ))}
                   {lockedStatus && (
                     <span className="rounded-[40px] px-2 py-px text-[10.5px] font-bold" style={lockedStatus === "emise" ? { background: "var(--good-bg)", color: "var(--good)" } : { background: "rgba(42,120,214,.16)", color: "#2a78d6" }}>
                       {lockedStatus === "emise" ? "Cerfa émis" : "En demande"}
@@ -173,6 +203,7 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
         {owner.partnerId ? (
           <>
             {" "}: les partenaires y déposent notamment le <strong className="text-[var(--navy)]">listing détaillé des produits donnés</strong> — c&apos;est la référence pour retrouver le détail des dons et leur valeur.
+            {canDon && <> Un <strong className="text-[var(--navy)]">justificatif de don</strong> (bon de livraison, facture…) déclenche automatiquement votre reçu fiscal (Cerfa).</>}
           </>
         ) : (
           <> : convention, attestations, justificatifs…</>
@@ -182,18 +213,77 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
 
       {!readOnly && (
       <div className="mb-4 rounded-2xl border border-dashed border-[var(--turquoise)] bg-[var(--input-bg)] p-4">
+        {canDon && (
+          <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Type de document">
+            {([["don", "Justificatif de don (BL, facture…)"], ["autre", "Autre document"]] as const).map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={kind === k}
+                onClick={() => { setKind(k); setMsg(null); setOk(null); }}
+                className={`rounded-[40px] border-[1.5px] px-3.5 py-1.5 text-[12.5px] font-bold ${kind === k ? "border-[var(--navy-deep)] bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[var(--border)] text-[var(--slate)]"}`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
+        {isDon && (
+          <div className="mb-3 flex flex-wrap items-end gap-3">
+            <label className="min-w-[170px] flex-1 text-[11px] font-bold tracking-[0.03em] text-[var(--slate)] uppercase">
+              Date de la collecte *
+              <input
+                type="date"
+                value={docDate}
+                max={new Date().toLocaleDateString("sv-SE")}
+                onChange={(e) => { setDocDate(e.target.value); setCollecteId(""); }}
+                className="mt-1 w-full rounded-[11px] border-[1.5px] border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-[13.5px] font-semibold text-[var(--navy)] normal-case outline-none focus:border-[var(--turquoise)]"
+              />
+            </label>
+            <label className="min-w-[170px] flex-1 text-[11px] font-bold tracking-[0.03em] text-[var(--slate)] uppercase">
+              Montant du document (€) *
+              <input
+                inputMode="decimal"
+                placeholder="Ex : 1250"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="mt-1 w-full rounded-[11px] border-[1.5px] border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-[13.5px] font-semibold text-[var(--navy)] normal-case outline-none focus:border-[var(--turquoise)]"
+              />
+            </label>
+            {collectes.some((c) => c.status === "collecte" && c.source !== "manual") && (
+              <label className="min-w-[200px] flex-1 text-[11px] font-bold tracking-[0.03em] text-[var(--slate)] uppercase">
+                Ou choisir une collecte
+                <select
+                  value={collecteId}
+                  onChange={(e) => {
+                    const c = collectes.find((x) => x.id === e.target.value);
+                    setCollecteId(e.target.value);
+                    if (c) setDocDate(c.scheduled_date);
+                  }}
+                  className="mt-1 w-full rounded-[11px] border-[1.5px] border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-[13px] font-semibold text-[var(--navy)] normal-case"
+                >
+                  <option value="">—</option>
+                  {collectes.filter((c) => c.status === "collecte" && c.source !== "manual").map((c) => (
+                    <option key={c.id} value={c.id}>{fmtDay(c.scheduled_date)}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" disabled={busy} onClick={() => input.current?.click()} className="flex items-center gap-2 rounded-[40px] bg-[var(--navy-deep)] px-4 py-2.5 font-display text-[13.5px] font-bold text-[var(--panel-fg)] disabled:opacity-60">
+          <button type="button" disabled={busy} onClick={() => (donMissing ? setMsg(donMissing) : input.current?.click())} className="flex items-center gap-2 rounded-[40px] bg-[var(--navy-deep)] px-4 py-2.5 font-display text-[13.5px] font-bold text-[var(--panel-fg)] disabled:opacity-60">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
               <path d="M12 4 V15 M7 9 L12 4 L17 9" />
               <path d="M4 19 H20" />
             </svg>
-            {busy ? "Envoi en cours…" : "Déposer des documents"}
+            {busy ? "Envoi en cours…" : isDon ? "Déposer le justificatif" : "Déposer des documents"}
           </button>
           <input
             ref={input}
             type="file"
-            multiple
+            multiple={!isDon}
             hidden
             accept={DOC_ACCEPT}
             onChange={(e) => {
@@ -202,7 +292,8 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
               if (files.length) onFiles(files);
             }}
           />
-          {owner.partnerId && (
+          {isDon && <span className="text-[11.5px] text-[var(--slate)]">Un justificatif à la fois, avec son propre montant.</span>}
+          {owner.partnerId && !isDon && (
             <label className="flex min-w-[200px] flex-1 items-center gap-2 text-[12px] font-semibold text-[var(--slate)]">
               Collecte associée (facultatif)
               <select value={collecteId} onChange={(e) => setCollecteId(e.target.value)} className="min-w-0 flex-1 rounded-[10px] border-[1.5px] border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[12.5px] text-[var(--navy)]">
@@ -221,6 +312,7 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, ...own
       </div>
       )}
 
+      {ok && <div className="mb-3 rounded-xl bg-[var(--good-bg)] px-3.5 py-2.5 text-[12.5px] font-semibold text-[var(--good)]">{ok}</div>}
       {msg && <div className="mb-3 rounded-xl bg-[var(--critical-bg)] px-3.5 py-2.5 text-[12.5px] font-semibold text-[var(--critical)]">{msg}</div>}
       {loading && <p className="text-[13px] text-[var(--slate)]">Chargement…</p>}
       {!loading && docs.length === 0 && <p className="rounded-xl border border-dashed border-[var(--border)] px-4 py-6 text-center text-[13px] text-[var(--slate)]">Aucun document pour l&apos;instant.</p>}

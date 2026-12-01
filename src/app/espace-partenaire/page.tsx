@@ -1018,7 +1018,7 @@ export default function EspacePartenairePage() {
           {tab === "documents" && (
             <div>
               <PanelHead title="Mes documents" sub="Un porte-documents partagé avec Linkee : listing détaillé de vos produits, fiches techniques, conventions…" />
-              {siteKey && <PartnerCerfa key={siteKey} partnerId={siteKey} />}
+              {siteKey && <PartnerCerfa key={siteKey} partnerId={siteKey} bakery={showValo} />}
             </div>
           )}
 
