@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import PartnerDocuments from "@/components/partner/PartnerDocuments";
 import {
   CERFA_REQUEST_SELECT,
+  CERFA_REQUEST_SELECT_087,
   CERFA_REQUEST_SELECT_BASE,
   CERFA_STATUS_LABEL,
   CERFA_STATUS_STYLE,
@@ -28,6 +29,8 @@ export default function PartnerCerfa({ partnerId, bakery = false }: { partnerId:
   const fetchRequests = async () => {
     const r = await supabase.from("cerfa_requests").select(CERFA_REQUEST_SELECT).eq("partner_id", partnerId).order("created_at", { ascending: false });
     if (!r.error) return r;
+    const r2 = await supabase.from("cerfa_requests").select(CERFA_REQUEST_SELECT_087).eq("partner_id", partnerId).order("created_at", { ascending: false }); // avant la migration 094
+    if (!r2.error) return r2;
     return await supabase.from("cerfa_requests").select(CERFA_REQUEST_SELECT_BASE).eq("partner_id", partnerId).order("created_at", { ascending: false }); // avant la migration 087
   };
   function apply({ data, error }: Awaited<ReturnType<typeof fetchRequests>>) {
@@ -80,11 +83,13 @@ export default function PartnerCerfa({ partnerId, bakery = false }: { partnerId:
                     <span className="flex-1" />
                     <span className="rounded-[40px] px-2.5 py-1 text-[10.5px] font-bold uppercase" style={{ background: st.bg, color: st.fg }}>{CERFA_STATUS_LABEL[r.status]}</span>
                   </div>
-                  {names.length === 0 && r.auto ? (
+                  {names.length === 0 && (r.cerfa_request_declarations ?? []).length === 0 && r.auto ? (
                     <div className="mt-1 text-[11.5px] text-[var(--slate)]">Calculé à partir de vos collectes de la période, validées par Linkee.</div>
                   ) : (
                     <div className="mt-1 truncate text-[11.5px] text-[var(--slate)]" title={names.join(", ")}>
-                      {names.length} document{names.length > 1 ? "s" : ""} : {names.join(", ")}
+                      {names.length > 0 && <>{names.length} document{names.length > 1 ? "s" : ""} : {names.join(", ")}</>}
+                      {names.length > 0 && (r.cerfa_request_declarations ?? []).length > 0 && " · "}
+                      {(r.cerfa_request_declarations ?? []).length > 0 && <>{(r.cerfa_request_declarations ?? []).length} déclaration{(r.cerfa_request_declarations ?? []).length > 1 ? "s" : ""} faite{(r.cerfa_request_declarations ?? []).length > 1 ? "s" : ""} par le lien</>}
                     </div>
                   )}
                   {r.status === "refusee" && (

@@ -27,15 +27,20 @@ type Row = {
   partners: Rel<{ name: string; fiche: Record<string, unknown> | null }>;
   cities: Rel<{ name: string }>;
   cerfa_request_documents: { document_id: string; active?: boolean; documents: Rel<{ name: string; storage_path: string; don_amount?: number | string | null; doc_date?: string | null }> }[] | null;
+  // déclarations faites depuis le lien / QR code et comptées dans la demande (migration 094)
+  cerfa_request_declarations?: { declaration_id: string; value: number | string; active: boolean; partner_declarations: Rel<{ created_at: string; note: string | null; collectes: Rel<{ scheduled_date: string }> }> }[] | null;
 };
 const SELECT_BASE = "id,partner_id,city_id,total_value,status,refusal_comment,created_at,issued_at,cerfa_path,cerfa_name,partners(name,fiche),cities(name),cerfa_request_documents(document_id,documents(name,storage_path))";
 const SELECT_087 = SELECT_BASE + ",period_start,period_end,auto,cerfa_request_collectes(value,active,collectes(scheduled_date))";
 // migration 092 : montant et date de chaque justificatif de don
-const SELECT = SELECT_087.replace("cerfa_request_documents(document_id,documents(name,storage_path))", "cerfa_request_documents(document_id,active,documents(name,storage_path,don_amount,doc_date))");
+const SELECT_092 = SELECT_087.replace("cerfa_request_documents(document_id,documents(name,storage_path))", "cerfa_request_documents(document_id,active,documents(name,storage_path,don_amount,doc_date))");
+
+const SELECT = SELECT_092 + ",cerfa_request_declarations(declaration_id,value,active,partner_declarations(created_at,note,collectes(scheduled_date)))";
 
 // Ce que l'antenne doit vérifier avant de valider (fonction cerfa_request_checks, migration 092)
 type Checks = {
   docs: { id: string; name: string; amount: number | string | null; date: string | null; collecte: "validee" | "a_valider" | "annulee" | "aucune" }[];
+  declarations?: { id: string; amount: number | string | null; date: string | null; collecte: "validee" | "a_valider" | "annulee" | "aucune" }[];
   collectes_sans_document: { date: string; status: string }[];
 };
 const COLLECTE_STATE: Record<string, string> = { validee: "collecte validée", a_valider: "collecte pas encore validée", annulee: "collecte annulée", aucune: "aucune collecte ce jour-là" };
@@ -110,6 +115,8 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   const fetchRows = async () => {
     const r = await supabase.from("cerfa_requests").select(SELECT).order("created_at", { ascending: false }).limit(2000);
     if (!r.error) return r;
+    const r1 = await supabase.from("cerfa_requests").select(SELECT_092).order("created_at", { ascending: false }).limit(2000); // avant la migration 094
+    if (!r1.error) return r1;
     const r2 = await supabase.from("cerfa_requests").select(SELECT_087).order("created_at", { ascending: false }).limit(2000); // avant la migration 092
     if (!r2.error) return r2;
     return await supabase.from("cerfa_requests").select(SELECT_BASE).order("created_at", { ascending: false }).limit(2000); // avant la migration 087
@@ -125,7 +132,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   }
   /** Contrôles (collectes sans justificatif, état des collectes) des demandes encore à valider qui contiennent des justificatifs. */
   async function loadChecks(list: Row[]) {
-    const todo = list.filter((r) => r.status === "soumise" && (r.cerfa_request_documents ?? []).length > 0);
+    const todo = list.filter((r) => r.status === "soumise" && ((r.cerfa_request_documents ?? []).length > 0 || (r.cerfa_request_declarations ?? []).length > 0));
     const out: Record<string, Checks> = {};
     await Promise.all(todo.map(async (r) => {
       const { data, error } = await supabase.rpc("cerfa_request_checks", { p_id: r.id });
@@ -134,13 +141,15 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
     setChecks(out);
   }
   /** L'antenne corrige le montant d'un justificatif tant que la demande n'est pas validée ; le total de la demande suit. */
-  async function saveAmount(r: Row, documentId: string) {
+  async function saveAmount(r: Row, documentId: string, kind: "doc" | "decl" = "doc") {
     const key = r.id + ":" + documentId;
     const v = Number((amountEdit[key] ?? "").replace(/\s/g, "").replace(",", "."));
     if (!(v > 0)) return setMsg({ ok: false, text: "Indique un montant supérieur à 0." });
     setBusyId(r.id);
     setMsg(null);
-    const { error } = await supabase.rpc("antenne_set_doc_amount", { p_request: r.id, p_document: documentId, p_amount: v });
+    const { error } = kind === "doc"
+      ? await supabase.rpc("antenne_set_doc_amount", { p_request: r.id, p_document: documentId, p_amount: v })
+      : await supabase.rpc("antenne_set_declaration_amount", { p_request: r.id, p_declaration: documentId, p_amount: v });
     setBusyId(null);
     if (error) return setMsg({ ok: false, text: error.message });
     setAmountEdit((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)));
@@ -482,10 +491,15 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
         <div className="flex flex-col gap-3">
           {visible.map((r) => {
             const st = CERFA_STATUS_STYLE[r.status];
-            const docsFull = (r.cerfa_request_documents ?? []).flatMap((d) => {
+            const docLines = (r.cerfa_request_documents ?? []).flatMap((d) => {
               const doc = first(d.documents);
-              return doc ? [{ id: d.document_id, name: doc.name, storage_path: doc.storage_path, amount: doc.don_amount ?? null, date: doc.doc_date ?? null }] : [];
-            }).sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.name.localeCompare(b.name));
+              return doc ? [{ kind: "doc" as const, id: d.document_id, name: doc.name, storage_path: doc.storage_path as string | null, amount: doc.don_amount ?? null, date: doc.doc_date ?? null }] : [];
+            });
+            const declLines = (r.cerfa_request_declarations ?? []).map((d) => {
+              const dc = first(d.partner_declarations);
+              return { kind: "decl" as const, id: d.declaration_id, name: `Déclaration par le lien du ${dc ? fmtShort(dc.created_at.slice(0, 10)) : "—"}${dc?.note ? " · « " + dc.note + " »" : ""}`, storage_path: null as string | null, amount: d.value as number | string | null, date: first(dc?.collectes ?? null)?.scheduled_date ?? null };
+            });
+            const docsFull = [...docLines, ...declLines].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.name.localeCompare(b.name));
             const busy = busyId === r.id;
             return (
               <div key={r.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]" style={{ borderLeft: `4px solid ${st.fg}` }}>
@@ -501,17 +515,24 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                 {docsFull.length > 0 && (
                   <div className="mt-2.5">
                     <div className="mb-1.5 text-[12px] font-bold text-[var(--navy)]">
-                      {docsFull.length} document{docsFull.length > 1 ? "s" : ""} · total {fmtEuro(r.total_value)}
+                      {docLines.length > 0 && <>{docLines.length} document{docLines.length > 1 ? "s" : ""}</>}
+                      {docLines.length > 0 && declLines.length > 0 && " + "}
+                      {declLines.length > 0 && <>{declLines.length} déclaration{declLines.length > 1 ? "s" : ""} par le lien</>}
+                      {" "}· total {fmtEuro(r.total_value)}
                     </div>
                     <div className="flex flex-col gap-1.5">
                       {docsFull.map((d) => {
                         const key = r.id + ":" + d.id;
-                        const ck = checks[r.id]?.docs.find((x) => x.id === d.id);
+                        const ck = d.kind === "doc" ? checks[r.id]?.docs.find((x) => x.id === d.id) : checks[r.id]?.declarations?.find((x) => x.id === d.id);
                         const editable = r.status === "soumise" && d.amount != null;
                         const edited = amountEdit[key];
                         return (
                           <div key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-[var(--input-bg)] px-3 py-2 text-[12.5px]">
-                            <button type="button" onClick={() => openDocument(supabase, d.storage_path).catch(fail)} title="Consulter / télécharger" className="min-w-[140px] max-w-[320px] flex-1 truncate text-left font-semibold text-[var(--navy)] hover:text-[var(--turquoise)]">📎 {d.name}</button>
+                            {d.storage_path ? (
+                              <button type="button" onClick={() => openDocument(supabase, d.storage_path as string).catch(fail)} title="Consulter / télécharger" className="min-w-[140px] max-w-[320px] flex-1 truncate text-left font-semibold text-[var(--navy)] hover:text-[var(--turquoise)]">📎 {d.name}</button>
+                            ) : (
+                              <span className="min-w-[140px] max-w-[320px] flex-1 truncate font-semibold text-[var(--navy)]" title={d.name}>🔗 {d.name}</span>
+                            )}
                             {d.date && <span className="text-[var(--slate)]">collecte du {fmtShort(d.date)}</span>}
                             {ck && ck.collecte !== "validee" && <span className="rounded-[40px] bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn)]">{COLLECTE_STATE[ck.collecte]}</span>}
                             <span className="flex-1" />
@@ -526,7 +547,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                                 />
                                 <span className="text-[var(--slate)]">€</span>
                                 {edited !== undefined && (
-                                  <button type="button" disabled={busy} onClick={() => saveAmount(r, d.id)} className="rounded-[40px] bg-[var(--navy-deep)] px-3 py-1 font-display text-[11.5px] font-bold text-[var(--panel-fg)] disabled:opacity-50">Enregistrer</button>
+                                  <button type="button" disabled={busy} onClick={() => saveAmount(r, d.id, d.kind)} className="rounded-[40px] bg-[var(--navy-deep)] px-3 py-1 font-display text-[11.5px] font-bold text-[var(--panel-fg)] disabled:opacity-50">Enregistrer</button>
                                 )}
                               </span>
                             ) : d.amount != null ? (

@@ -50,9 +50,11 @@ export type CerfaRequestRow = {
   period_end?: string | null;
   auto?: boolean;
   cerfa_request_documents: { document_id: string; active: boolean; documents: { name: string } | { name: string }[] | null }[] | null;
+  cerfa_request_declarations?: { declaration_id: string; active: boolean }[] | null; // déclarations faites depuis le lien (migration 094)
 };
 export const CERFA_REQUEST_SELECT_BASE = "id,partner_id,total_value,status,refusal_comment,created_at,issued_at,cerfa_path,cerfa_name,cerfa_request_documents(document_id,active,documents(name))";
-export const CERFA_REQUEST_SELECT = CERFA_REQUEST_SELECT_BASE + ",period_start,period_end,auto";
+export const CERFA_REQUEST_SELECT_087 = CERFA_REQUEST_SELECT_BASE + ",period_start,period_end,auto";
+export const CERFA_REQUEST_SELECT = CERFA_REQUEST_SELECT_087 + ",cerfa_request_declarations(declaration_id,active)";
 
 export const cerfaDocNames = (r: CerfaRequestRow): string[] =>
   (r.cerfa_request_documents ?? []).map((d) => (Array.isArray(d.documents) ? d.documents[0]?.name : d.documents?.name) ?? "Document");
