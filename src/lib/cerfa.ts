@@ -2,20 +2,23 @@
 
 export type CerfaFrequency = "inconnu" | "ponctuel" | "mensuel" | "trimestriel" | "annuel";
 export const CERFA_FREQUENCIES: { k: CerfaFrequency; l: string }[] = [
-  { k: "inconnu", l: "Inconnue (à définir avec le partenaire)" },
-  { k: "ponctuel", l: "Ponctuel" },
+  { k: "ponctuel", l: "Ponctuel (un Cerfa par justificatif de don)" },
   { k: "mensuel", l: "Mensuel" },
   { k: "trimestriel", l: "Trimestriel" },
-  { k: "annuel", l: "Annuel" },
+  { k: "annuel", l: "Annuel (par défaut)" },
 ];
+
+/** Les boulangeries déclarent des quantités (barème) : leur Cerfa est toujours annuel. */
+export const isBakery = (category: string | null | undefined) => /boulang/i.test(category ?? "");
 
 /** Une fréquence qui déclenche la création automatique des demandes de Cerfa (mois, trimestre, année civils). */
 export const isAutoFrequency = (f: CerfaFrequency) => f === "mensuel" || f === "trimestriel" || f === "annuel";
 
-/** Fréquence d'émission d'une fiche partenaire (clé "cerfaFrequency" du jsonb) ; « inconnue » tant qu'elle n'est pas définie avec le partenaire. */
-export function cerfaFrequencyOf(fiche: Record<string, unknown> | null | undefined): CerfaFrequency {
+/** Fréquence d'émission d'une fiche partenaire (clé "cerfaFrequency" du jsonb) : ANNUELLE tant qu'elle n'est pas définie, et toujours annuelle pour une boulangerie. */
+export function cerfaFrequencyOf(fiche: Record<string, unknown> | null | undefined, category?: string | null): CerfaFrequency {
+  if (isBakery(category)) return "annuel";
   const v = fiche?.cerfaFrequency;
-  return CERFA_FREQUENCIES.some((f) => f.k === v) ? (v as CerfaFrequency) : "inconnu";
+  return CERFA_FREQUENCIES.some((f) => f.k === v) ? (v as CerfaFrequency) : "annuel";
 }
 
 export type CerfaStatus = "soumise" | "validee" | "emise" | "refusee";
@@ -91,10 +94,10 @@ export function cerfaRecipients(fiche: Record<string, unknown> | null | undefine
   return out;
 }
 
-/** Réglage d'envoi automatique d'une fiche : le Cerfa part par mail dès que la comptabilité l'a déposé. Activé par défaut pour une fréquence mensuelle, trimestrielle ou annuelle, sauf si désactivé. */
+/** Réglage d'envoi automatique d'une fiche : le Cerfa part par mail dès que la comptabilité l'a déposé, quelle que soit la fréquence (ponctuel compris). Activé par défaut, sauf si désactivé sur la fiche. */
 export function cerfaAutoSendOf(fiche: Record<string, unknown> | null | undefined): { enabled: boolean; to: string } {
   const explicit = fiche?.cerfaAutoSend;
-  return { enabled: isAutoFrequency(cerfaFrequencyOf(fiche)) && explicit !== false, to: typeof fiche?.cerfaSendTo === "string" ? fiche.cerfaSendTo : "" };
+  return { enabled: explicit !== false, to: typeof fiche?.cerfaSendTo === "string" ? fiche.cerfaSendTo : "" };
 }
 
 /** Adresses qui reçoivent le Cerfa : les contacts de la fiche cochés « Reçoit les Cerfa » ; à défaut, le contact administratif (puis comptable, puis un autre). */

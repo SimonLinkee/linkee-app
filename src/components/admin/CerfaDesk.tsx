@@ -333,14 +333,14 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
       {canIssue && !compact && lateScoped.length > 0 && (
         <div ref={lateBox} className="mb-5 rounded-2xl border border-[var(--warn)] bg-[var(--warn-bg)] p-4">
           <h2 className="font-display text-[16px] font-black text-[var(--navy)]">Alertes de retard ({lateScoped.length})</h2>
-          <p className="mb-2.5 text-[11.5px] text-[var(--slate)]">Partenaires dont la période est terminée depuis plus de 15 jours, sans demande de Cerfa alors qu&apos;ils ont des documents non rattachés à un Cerfa.</p>
+          <p className="mb-2.5 text-[11.5px] text-[var(--slate)]">Partenaires dont des justificatifs de don sont sans demande de Cerfa plus de 15 jours après la fin de leur période : collecte jamais validée, date du justificatif à vérifier, ou demande refusée à régler avec le partenaire.</p>
           <div className="flex flex-col gap-1.5">
             {lateScoped.map((l) => (
               <div key={l.partner_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-[var(--card)] px-3.5 py-2.5 text-[12.5px]">
                 <span className="min-w-[150px] flex-1 font-bold text-[var(--navy)]">{l.partner_name}</span>
                 <span className="text-[var(--slate)]">{cityNames[l.city_id] ?? ""}</span>
                 <span className="text-[var(--slate)]">{l.frequency} · du {new Date(l.period_start).toLocaleDateString("fr-FR")} au {new Date(l.period_end).toLocaleDateString("fr-FR")}</span>
-                <span className="font-semibold text-[var(--warn)]">{l.doc_count} document{l.doc_count > 1 ? "s" : ""} sans Cerfa</span>
+                <span className="font-semibold text-[var(--warn)]">{l.doc_count} justificatif{l.doc_count > 1 ? "s" : ""} sans Cerfa</span>
               </div>
             ))}
           </div>
@@ -601,7 +601,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                           ✉ Envoi automatique dès l&apos;émission{dest ? <> à {dest.email}</> : " — mais aucune adresse e-mail n'est renseignée sur la fiche du partenaire"} (nouvel essai chaque matin en cas d&apos;échec).
                         </span>
                       ) : (
-                        <span className="text-[var(--slate)]">✉ Pas encore envoyé par mail (envoi à la main, ou périodicité non automatique sur la fiche du partenaire).</span>
+                        <span className="text-[var(--slate)]">✉ Pas encore envoyé par mail (envoi à la main, ou envoi automatique désactivé sur la fiche du partenaire).</span>
                       )}
                       {lastErr && <div className="mt-1 font-semibold text-[var(--critical)]">Dernier essai en échec ({when(lastErr.sent_at)}) : {lastErr.error}</div>}
                       {ml.length > 0 && (

@@ -991,9 +991,9 @@ export default function EspacePartenairePage() {
                 </div>
               </Card>
 
-              <Card title="Reçus fiscaux (Cerfa)" icon={DOC} note="À quelle fréquence souhaitez-vous recevoir un reçu fiscal ? Avec une fréquence mensuelle, trimestrielle ou annuelle, votre reçu est préparé automatiquement à la fin de chaque période, puis vous le recevez par mail dès qu'il est émis. Tant que la fréquence est « inconnue », votre référent Linkee la définit avec vous.">
+              <Card title="Reçus fiscaux (Cerfa)" icon={DOC} note={showValo ? "Votre reçu fiscal est établi une fois par an, à partir de vos collectes, puis vous le recevez par mail dès qu'il est émis." : "À quelle fréquence souhaitez-vous recevoir un reçu fiscal ? Il est préparé automatiquement : à chaque justificatif de don (ponctuel) ou à la fin de chaque période (mois, trimestre, année), puis vous le recevez par mail dès qu'il est émis. Sans choix de votre part, c'est une fois par an."}>
                 <label className={labelCls}>Fréquence d&apos;émission</label>
-                <select className={fieldCls} value={cerfaFrequencyOf(site.fiche)} onChange={(e) => patch({ cerfaFrequency: e.target.value as CerfaFrequency })}>
+                <select className={fieldCls} disabled={showValo} value={cerfaFrequencyOf(site.fiche, showValo ? "Boulangerie" : null)} onChange={(e) => patch({ cerfaFrequency: e.target.value as CerfaFrequency })}>
                   {CERFA_FREQUENCIES.map((f) => <option key={f.k} value={f.k}>{f.l}</option>)}
                 </select>
               </Card>

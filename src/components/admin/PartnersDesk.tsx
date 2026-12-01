@@ -21,7 +21,7 @@ import BetaBadge from "@/components/BetaBadge";
 import SirenField from "@/components/partner/SirenField";
 import type { SirenInfo } from "@/lib/siren";
 import { formatCreneaux, type Creneaux, type Slot as CreneauSlot } from "@/lib/creneaux";
-import { CERFA_FREQUENCIES, cerfaAutoSendOf, cerfaRecipients, cerfaTargets, isAutoFrequency, type CerfaFrequency } from "@/lib/cerfa";
+import { CERFA_FREQUENCIES, cerfaAutoSendOf, cerfaRecipients, cerfaTargets, isBakery, type CerfaFrequency } from "@/lib/cerfa";
 
 type FicheTab = "fiche" | "documents" | "valorisation" | "collectes";
 
@@ -729,7 +729,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
           { key: "contacts", bg: "#e9e4fa", summary: `${pc.contacts.length} contact${pc.contacts.length > 1 ? "s" : ""} · ${nCerfaContacts} reçoi${nCerfaContacts > 1 ? "vent" : "t"} les Cerfa`, warn: pc.contacts.length === 0 },
           { key: "acces", bg: "#e4f4e1", summary: "Compte et mot de passe de son espace" },
           { key: "decl", bg: "#ffe6d9", summary: `Lien de déclaration · mail auto : ${pc.declareMailAuto ? "oui" : "non"}` },
-          { key: "cerfa", bg: "#e9e4fa", summary: `Fréquence : ${CERFA_FREQUENCIES.find((f) => f.k === (pc.cerfaFrequency || "inconnu"))?.l.split(" (")[0] ?? "inconnue"}`, warn: (pc.cerfaFrequency || "inconnu") === "inconnu" },
+          { key: "cerfa", bg: "#e9e4fa", summary: `Fréquence : ${CERFA_FREQUENCIES.find((f) => f.k === (isBakery(pc.cat) ? "annuel" : pc.cerfaFrequency || "annuel"))?.l.split(" (")[0] ?? "annuelle"}`, warn: false },
           ...(readOnly ? [] : [{ key: "val", bg: "#e4f4e1", summary: "Prix par produit, valeur des dons" }]),
           { key: "docs", bg: "#e3f5f9", summary: "Porte-documents partagé" },
           { key: "hist", bg: "#fdf1d6", summary: "Collectes passées, poids, valeurs" },
@@ -1016,15 +1016,15 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
               )}
               {current.kind === "partner" && (
                 <div data-cerfa>
-                  <label className={labelCls}>Fréquence d&apos;émission Cerfa <span className="font-normal text-[var(--muted)]">(mensuelle, trimestrielle ou annuelle : la demande de Cerfa est créée toute seule à la fin de chaque période)</span></label>
-                  <select className={inputCls} value={current.cerfaFrequency || "inconnu"} onChange={(e) => updateEntity((entity) => (entity.kind === "partner" ? { ...entity, cerfaFrequency: e.target.value as CerfaFrequency } : entity))}>
+                  <label className={labelCls}>Fréquence d&apos;émission Cerfa <span className="font-normal text-[var(--muted)]">{isBakery(current.cat) ? "(boulangerie : toujours annuelle, au barème)" : "(annuelle par défaut ; la demande est créée toute seule : à chaque justificatif en ponctuel, sinon à la fin de chaque période)"}</span></label>
+                  <select className={inputCls} disabled={isBakery(current.cat)} value={isBakery(current.cat) ? "annuel" : current.cerfaFrequency && current.cerfaFrequency !== "inconnu" ? current.cerfaFrequency : "annuel"} onChange={(e) => updateEntity((entity) => (entity.kind === "partner" ? { ...entity, cerfaFrequency: e.target.value as CerfaFrequency } : entity))}>
                     {CERFA_FREQUENCIES.map((f) => (
                       <option key={f.k} value={f.k}>{f.l}</option>
                     ))}
                   </select>
                 </div>
               )}
-              {current.kind === "partner" && isAutoFrequency(current.cerfaFrequency || "inconnu") && (() => {
+              {current.kind === "partner" && (() => {
                 const rec = current as unknown as Record<string, unknown>;
                 const auto = cerfaAutoSendOf(rec);
                 const options = cerfaRecipients(rec);
@@ -1047,7 +1047,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
                     </div>
                     <p className="mt-1.5 text-[11.5px] text-[var(--slate)]">
                       {auto.enabled
-                        ? "À la fin de chaque période (mois, trimestre ou année civils), la demande de Cerfa est créée une fois toutes les collectes renseignées et valorisées ; le responsable d'antenne la valide, la comptabilité dépose le Cerfa, et il part par mail tout de suite."
+                        ? "La demande de Cerfa est créée toute seule (à chaque justificatif de don en ponctuel, sinon à la fin de chaque période, une fois les collectes validées) ; le responsable d'antenne la valide, la comptabilité dépose le Cerfa, et il part par mail tout de suite."
                         : "Aucun envoi automatique : la Comptabilité envoie le Cerfa à la main depuis la ligne du Cerfa."}
                     </p>
                   </div>
