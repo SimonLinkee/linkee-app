@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import LinkeeLogo from "@/components/LinkeeLogo";
 import HalfHourSelect from "@/components/HalfHourSelect";
 import { CRENEAUX_DAYS, type Creneaux } from "@/lib/creneaux";
+import { CANCEL_PHONE } from "@/lib/cancelCollecte";
 
 // Ce que voit le partenaire en ouvrant son lien : pas de compte. Deux chemins — demander une collecte exceptionnelle,
 // ou déclarer un don (quantités et/ou bon de livraison / fichier Excel, rattaché à une collecte).
 
-type Coll = { id: string; date: string; time: string | null; kind: string; done: boolean };
+type Coll = { id: string; date: string; time: string | null; kind: string; done: boolean; cancellable?: boolean };
 type Info = {
   name: string;
   category: string | null;
@@ -82,7 +83,7 @@ export default function DeclareClient({ token }: { token: string }) {
 
         <main className="flex flex-1 flex-col gap-3.5 px-4 pt-4 pb-8">
           {error && <div className={`${boxCls} text-[14px] text-[var(--slate)]`}>{error}</div>}
-          {info && view === "home" && <Home info={info} go={go} />}
+          {info && view === "home" && <Home token={token} info={info} go={go} />}
           {info && view === "exc" && <ExcForm token={token} info={info} onSent={(t) => { setSentText(t); go("sent-exc"); }} />}
           {info && view === "don" && <DonForm token={token} info={info} onSent={(t) => { setSentText(t); go("sent-don"); }} />}
           {info && (view === "sent-exc" || view === "sent-don") && (
@@ -112,8 +113,23 @@ function Contact({ info }: { info: Info }) {
   );
 }
 
-function Home({ info, go }: { info: Info; go: (v: View) => void }) {
-  const next = info.upcoming[0];
+function Home({ token, info, go }: { token: string; info: Info; go: (v: View) => void }) {
+  const [cancelled, setCancelled] = useState<string[]>([]);
+  const [cancelMsg, setCancelMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cancelBusy, setCancelBusy] = useState<string | null>(null);
+  const upcoming = info.upcoming.filter((c) => !cancelled.includes(c.id));
+  const next = upcoming[0];
+  async function cancel(c: Coll) {
+    if (!window.confirm(`Annuler la collecte du ${dayLabel(c.date)}${c.time ? ` à ${hm(c.time)}` : ""} ?`)) return;
+    setCancelBusy(c.id);
+    setCancelMsg(null);
+    const r = await fetch(`/api/p/${token}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collecteId: c.id }) }).catch(() => null);
+    setCancelBusy(null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) return setCancelMsg({ ok: false, text: j.error ?? `Annulation impossible : vérifiez votre connexion ou écrivez-nous au ${CANCEL_PHONE}.` });
+    setCancelled((x) => [...x, c.id]);
+    setCancelMsg({ ok: true, text: `La collecte du ${dayLabel(c.date)} est annulée. Votre antenne est prévenue.` });
+  }
   const days = info.creneaux ? CRENEAUX_DAYS.flatMap((d) => (info.creneaux![d.k] ?? []).map((s) => ({ d: d.l, h: `${hm(s.open)} – ${hm(s.close)}`, p: s.weekParity }))) : [];
   return (
     <>
@@ -141,6 +157,30 @@ function Home({ info, go }: { info: Info; go: (v: View) => void }) {
             {next.time ? <span>vers {hm(next.time)}</span> : <span>horaire à confirmer par l&apos;antenne</span>}
           </div>
         </div>
+      )}
+      {(upcoming.length > 0 || cancelMsg) && (
+        <section className={boxCls}>
+          <h2 className="mb-1.5 text-[11px] font-bold tracking-[0.07em] text-[var(--slate)] uppercase">Vos prochaines collectes</h2>
+          {cancelMsg && <div className={`mb-2 rounded-xl px-3 py-2 text-[13px] font-semibold ${cancelMsg.ok ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--critical-bg)] text-[var(--critical)]"}`}>{cancelMsg.text}</div>}
+          {upcoming.map((c) => (
+            <div key={c.id} className="flex items-center gap-2.5 border-b border-[var(--border)] py-2 last:border-b-0">
+              <span className="min-w-0 flex-1 text-[14px]">
+                <b className="block first-letter:uppercase">{dayLabel(c.date)}</b>
+                <span className="text-[13px] text-[var(--slate)]">{c.time ? `vers ${hm(c.time)}` : "horaire à confirmer"}</span>
+              </span>
+              {c.cancellable ? (
+                <button type="button" disabled={cancelBusy === c.id} onClick={() => cancel(c)} className="min-h-[40px] flex-none rounded-[40px] border-[1.5px] border-[var(--critical)] px-3.5 text-[13px] font-bold text-[var(--critical)] disabled:opacity-50">
+                  {cancelBusy === c.id ? "…" : "Annuler"}
+                </button>
+              ) : (
+                <span className="flex-none text-right text-[11.5px] text-[var(--slate)]">annulation en ligne<br />impossible</span>
+              )}
+            </div>
+          ))}
+          <p className="mt-2 text-[12.5px] leading-[1.45] text-[var(--slate)]">
+            Vous pouvez annuler une collecte ici jusqu&apos;à <b>1 heure avant</b> l&apos;heure prévue. Passé ce délai, ou pour toute autre question, écrivez-nous au <b className="whitespace-nowrap">{CANCEL_PHONE}</b>.
+          </p>
+        </section>
       )}
       <section className={boxCls}>
         <h2 className="mb-1.5 text-[11px] font-bold tracking-[0.07em] text-[var(--slate)] uppercase">Vos collectes habituelles</h2>

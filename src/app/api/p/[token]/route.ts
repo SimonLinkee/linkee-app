@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminClient, bakeryProducts, partnerByToken, partnerSummary } from "@/lib/partnerLink";
+import { canCancelCollecte } from "@/lib/cancelCollecte";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const [{ data: collectes }, { data: city }, products] = await Promise.all([
     admin
       .from("collectes")
-      .select("id,scheduled_date,scheduled_time,kind,status")
+      .select("id,scheduled_date,scheduled_time,kind,status,source")
       .eq("partner_id", p.id)
       .in("kind", ["partner", "exceptionnel", "demande_client"])
       .neq("status", "annule")
@@ -30,7 +31,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
     bakeryProducts(admin, p), // boulangerie : sa liste de produits et leurs valeurs (vide sinon)
   ]);
   const todayIso = iso(today);
-  const list = (collectes ?? []).map((c) => ({ id: c.id as string, date: c.scheduled_date as string, time: (c.scheduled_time as string | null)?.slice(0, 5) ?? null, kind: c.kind as string, done: c.status === "collecte" }));
+  const list = (collectes ?? []).map((c) => ({ id: c.id as string, date: c.scheduled_date as string, time: (c.scheduled_time as string | null)?.slice(0, 5) ?? null, kind: c.kind as string, done: c.status === "collecte", cancellable: c.source === "planning" && canCancelCollecte(c.scheduled_date as string, c.scheduled_time as string | null, c.status as string) }));
   return NextResponse.json({
     ...partnerSummary(p),
     products,

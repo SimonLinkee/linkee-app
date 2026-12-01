@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode 
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { compressImage, signedUrls } from "@/lib/photos";
+import { CANCEL_PHONE, canCancelCollecte } from "@/lib/cancelCollecte";
 import { CAT_LABELS, CO2_SOURCE, DEFAULT_EUR_PER_KG, SUBCAT_SELECT, buildEvo, isCollectKind, isoOf, rse, subMap, summarize, type CatKey, type StatRow, type SubCat } from "@/lib/stats";
 import PartnerCerfa from "@/components/partner/PartnerCerfa";
 import EntityActivity from "@/components/admin/EntityActivity";
@@ -28,7 +29,7 @@ type Hours = { open: string; close: string } | null;
 type HistoryEntry = { date: string; time: string; denree: string; kg: number; status: "ok" | "annulee" };
 type Fiche = Record<string, unknown>;
 type PartnerRow = { id: string; name: string; site_label: string | null; category: string | null; address: string | null; logo_url: string | null; photo_url: string | null; fiche: Fiche | null; city_id: string; benevole_only: boolean };
-type CollecteRow = StatRow & { scheduled_time: string | null };
+type CollecteRow = StatRow & { scheduled_time: string | null; id?: string };
 type Site = {
   id: string;
   fiche: Fiche;
@@ -42,7 +43,7 @@ type Site = {
   denrees: Record<string, boolean>;
   logo: string | null;
   adminInfo: { slot: string; denree: string; volumeRange: string; comment: string };
-  upcoming: { date: string; time: string; note: string }[];
+  upcoming: { date: string; time: string; note: string; id?: string; cancellable?: boolean }[];
   history: HistoryEntry[];
   cityId: string;
   benevoleOnly: boolean;
@@ -248,7 +249,7 @@ function Tile({ label, value, sub }: { label: ReactNode; value: string; sub?: st
   );
 }
 
-function CollectRow({ date, time, note, badge, badgeCls, req }: { date: string; time: string; note: string; badge: string; badgeCls?: string; req?: boolean }) {
+function CollectRow({ date, time, note, badge, badgeCls, req, onCancel }: { date: string; time: string; note: string; badge: string; badgeCls?: string; req?: boolean; onCancel?: () => void }) {
   const d = fmtDateShort(date);
   return (
     <div className={`flex items-center gap-3.5 py-3 ${req ? "-mx-3.5 rounded-xl bg-[var(--client-req-bg)] px-3.5" : "border-b border-[var(--border)] last:border-b-0"}`}>
@@ -261,6 +262,9 @@ function CollectRow({ date, time, note, badge, badgeCls, req }: { date: string; 
         <div className="mt-0.5 text-[11.5px] text-[var(--slate)]">{note}</div>
       </span>
       <span className={`flex-none rounded-[40px] px-2.5 py-[5px] text-[10px] font-bold whitespace-nowrap uppercase ${badgeCls ?? (req ? "bg-[var(--client-req)] text-white" : "bg-[var(--track)] text-[var(--slate)]")}`}>{badge}</span>
+      {onCancel && (
+        <button type="button" onClick={onCancel} className="flex-none rounded-[40px] border-[1.5px] border-[var(--critical)] px-3 py-1 text-[11.5px] font-bold text-[var(--critical)] hover:bg-[var(--critical-bg)]">Annuler</button>
+      )}
     </div>
   );
 }
@@ -357,13 +361,18 @@ function ExcForm({ siteName, onSubmit, pro = false }: { siteName: string; onSubm
   );
 }
 
-function UpcomingList({ site, siteKey, requests }: { site: Site; siteKey: string; requests: Request[] }) {
+function UpcomingList({ site, siteKey, requests, onCancel }: { site: Site; siteKey: string; requests: Request[]; onCancel?: (id: string, label: string) => void }) {
   const reqs = requests.filter((r) => r.site === siteKey);
   if (!reqs.length && !site.upcoming.length) return <p className="text-[11.5px] text-[var(--slate)]">Aucune collecte planifiée pour l&apos;instant.</p>;
   return (
     <div>
       {reqs.map((r, i) => <CollectRow key={"r" + i} req date={r.date} time={r.time} note={`${r.denree} · ${r.volume || "?"} kg estimés`} badge="Demande client" />)}
-      {site.upcoming.map((u, i) => <CollectRow key={i} date={u.date} time={u.time} note={u.note} badge="À venir" />)}
+      {site.upcoming.map((u, i) => <CollectRow key={u.id ?? i} date={u.date} time={u.time} note={u.note} badge="À venir" onCancel={u.cancellable && u.id && onCancel ? () => onCancel(u.id!, `${fmtDateShort(u.date).dow} ${fmtDateShort(u.date).dom}${u.time && u.time !== "—" ? " · " + u.time : ""}`) : undefined} />)}
+      {onCancel && site.upcoming.length > 0 && (
+        <p className="mt-2 text-[11.5px] leading-[1.45] text-[var(--slate)]">
+          Vous pouvez annuler une collecte jusqu&apos;à <b>1 heure avant</b> l&apos;heure prévue. Passé ce délai, ou pour toute autre question, écrivez-nous au <b className="whitespace-nowrap">{CANCEL_PHONE}</b>.
+        </p>
+      )}
     </div>
   );
 }
@@ -456,7 +465,7 @@ export default function EspacePartenairePage() {
       if (partners.length) {
         const ids = partners.map((p) => p.id);
         const [col, rq, sb, lk] = await Promise.all([
-          supabase.from("collectes").select("scheduled_date,scheduled_time,kind,status,motif,source,partner_id,partners(name,category),collecte_items!collecte_id(denree,kg,subcategory_id,quantity,unit,value_snapshot)").in("partner_id", ids).order("scheduled_date").limit(5000),
+          supabase.from("collectes").select("id,scheduled_date,scheduled_time,kind,status,motif,source,partner_id,partners(name,category),collecte_items!collecte_id(denree,kg,subcategory_id,quantity,unit,value_snapshot)").in("partner_id", ids).order("scheduled_date").limit(5000),
           supabase.from("exceptional_requests").select("id,partner_id,wished_date,wished_time,denree,volume_kg,comment,status").in("partner_id", ids).order("created_at"),
           supabase.from("partner_subcategories").select(SUBCAT_SELECT).in("partner_id", ids),
           supabase.from("links").select("partner_id,status,kg_estime,weight_actual,don_value,window_date").in("partner_id", ids),
@@ -478,7 +487,7 @@ export default function EspacePartenairePage() {
       const mine = colRows.filter((r) => r.partner_id === p.id && isCollectKind(r.kind));
       const upcoming = mine
         .filter((r) => r.scheduled_date >= todayIso && r.status === "todo")
-        .map((r) => ({ date: r.scheduled_date, time: r.scheduled_time ? windowOf(r.scheduled_time) : "—", note: r.kind === "partner" ? "Collecte planifiée" : "Collecte exceptionnelle" }));
+        .map((r) => ({ id: r.id, date: r.scheduled_date, time: r.scheduled_time ? windowOf(r.scheduled_time) : "—", note: r.kind === "partner" ? "Collecte planifiée" : "Collecte exceptionnelle", cancellable: r.source === "planning" && canCancelCollecte(r.scheduled_date, r.scheduled_time, r.status) }));
       const history: HistoryEntry[] = mine
         .filter((r) => r.status === "collecte" || r.status === "annule")
         .sort((a, b) => b.scheduled_date.localeCompare(a.scheduled_date))
@@ -498,6 +507,13 @@ export default function EspacePartenairePage() {
     return out;
   }, [partnerRows, colRows, todayIso]);
   const site = sites[siteKey];
+  async function cancelCollecte(id: string, label: string) {
+    if (!window.confirm(`Annuler la collecte du ${label} ?`)) return;
+    const { error } = await supabase.rpc("partner_cancel_collecte", { p_collecte: id });
+    if (error) return showToast(error.message);
+    setColRows((rows) => rows.map((r) => (r.id === id ? { ...r, status: "annule" } : r)));
+    showToast("Collecte annulée : votre antenne est prévenue.");
+  }
 
   const requests: Request[] = reqRows
     .filter((r) => r.status === "en_attente")
@@ -758,7 +774,7 @@ export default function EspacePartenairePage() {
           </Card>
 
           <Card title="Prochaines collectes" icon={CAL}>
-            <UpcomingList site={site} siteKey={siteKey} requests={requests} />
+            <UpcomingList site={site} siteKey={siteKey} requests={requests} onCancel={cancelCollecte} />
             <ExcForm key={siteKey} siteName={site.name} onSubmit={addRequest} pro={site.benevoleOnly} />
             {site.benevoleOnly && <AntenneContactNote cityId={site.cityId} />}
           </Card>
@@ -838,6 +854,9 @@ export default function EspacePartenairePage() {
             <div>
               <PanelHead title="Mon activité" sub="Vos prochaines collectes, votre historique et votre tableau de bord." />
               <SupportQrCard key={site.id} partnerId={site.id} name={site.name} logoUrl={site.logo} />
+              <Card title="Mes prochaines collectes" icon={CAL}>
+                <UpcomingList site={site} siteKey={siteKey} requests={[]} onCancel={cancelCollecte} />
+              </Card>
               <BigBlock
                 title="Demande exceptionnelle"
                 sub="Un volume en plus, hors de votre créneau habituel ? Demandez-le ici."
