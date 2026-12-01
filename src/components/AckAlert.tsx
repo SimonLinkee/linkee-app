@@ -90,6 +90,8 @@ export function AckScreen({ n, count, now, busy, onOk, onOpen }: { n: Notif; cou
   const mins = Math.max(0, Math.round((now - new Date(n.created_at).getTime()) / 60000));
   const ago = mins < 1 ? "à l'instant" : mins < 60 ? `il y a ${mins} min` : mins < 1440 ? `il y a ${Math.round(mins / 60)} h` : new Date(n.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
 
+  const cancel = n.type === "cancel"; // annulation d'une collecte par un partenaire : rouge ; demande de collecte : orange
+  const accent = cancel ? "#d64545" : "#eb6834";
   return (
     <div
       className="fixed inset-0 z-[1500] flex flex-col bg-[var(--navy-deep)] px-6 text-[var(--panel-fg)]"
@@ -99,17 +101,17 @@ export function AckScreen({ n, count, now, busy, onOk, onOpen }: { n: Notif; cou
       aria-label="Notification à confirmer"
     >
       <div className="mx-auto flex w-full max-w-[560px] items-center gap-3">
-        <span className="rounded-[40px] bg-[#eb6834] px-3.5 py-1.5 text-[12px] font-extrabold tracking-[0.08em] text-white uppercase">À confirmer</span>
+        <span className="rounded-[40px] px-3.5 py-1.5 text-[12px] font-extrabold tracking-[0.08em] text-white uppercase" style={{ background: accent }}>À confirmer</span>
         <span className="ml-auto text-[13px] text-[var(--panel-fg-dim)]">{count > 1 ? `1 sur ${count}` : ""}</span>
       </div>
 
       <div className="mx-auto flex w-full max-w-[560px] flex-1 flex-col justify-center">
-        <div className="mb-5 flex h-[84px] w-[84px] items-center justify-center rounded-full bg-[#eb6834] text-[44px] shadow-[0_0_0_10px_rgba(235,104,52,0.25)]" aria-hidden="true">
-          🚚
+        <div className="mb-5 flex h-[84px] w-[84px] items-center justify-center rounded-full text-[44px]" style={{ background: accent, boxShadow: `0 0 0 10px ${accent}40` }} aria-hidden="true">
+          {cancel ? "✖" : "🚚"}
         </div>
         <h1 className="font-display text-[34px] leading-[1.05] font-black sm:text-[42px]">{n.title}</h1>
         {n.body && <p className="mt-5 text-[22px] leading-[1.35] font-semibold whitespace-pre-line sm:text-[26px]">{n.body}</p>}
-        <p className="mt-4 text-[14px] text-[var(--panel-fg-dim)]">{ago} · elle est déjà dans le planning et reste dans la cloche des notifications.</p>
+        <p className="mt-4 text-[14px] text-[var(--panel-fg-dim)]">{ago} · {cancel ? "la collecte est annulée dans le planning" : "elle est déjà dans le planning"} et reste dans la cloche des notifications.</p>
       </div>
 
       <div className="mx-auto flex w-full max-w-[560px] flex-col gap-3">
@@ -124,7 +126,7 @@ export function AckScreen({ n, count, now, busy, onOk, onOpen }: { n: Notif; cou
         </button>
         {n.link && (
           <button type="button" disabled={busy} onClick={onOpen} className="min-h-[52px] rounded-[40px] border-[1.5px] border-white/40 px-6 font-display text-[16px] font-bold text-[var(--panel-fg)] disabled:opacity-60">
-            OK et ouvrir le planning
+            OK et ouvrir {n.link === "/journee" ? "ma journée" : "le planning"}
           </button>
         )}
       </div>
