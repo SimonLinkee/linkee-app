@@ -104,6 +104,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   const [mails, setMails] = useState<CerfaMailRow[]>([]);
   const [mailDlg, setMailDlg] = useState<{ row: Row; to: string; custom: boolean; message: string; options: CerfaRecipient[]; busy: boolean; error: string | null } | null>(null);
   const [cityNames, setCityNames] = useState<Record<string, string>>({});
+  const [delDlg, setDelDlg] = useState<{ row: Row; busy: boolean; error: string | null } | null>(null); // suppression définitive d'une demande
   const [checks, setChecks] = useState<Record<string, Checks>>({}); // contrôles des demandes à valider
   const [amountEdit, setAmountEdit] = useState<Record<string, string>>({}); // correction d'un montant : « demande:document » → saisie
   // téléversement d'un Cerfa : le numéro d'ordre est lu dans le PDF, la date vient des collectes choisies par le partenaire
@@ -260,6 +261,29 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
         : { ok: false, text: "Cerfa téléversé, mais l'envoi par mail n'a pas abouti : " + (j.error ?? "réseau indisponible") + ". Un nouvel essai part chaque matin ; tu peux aussi l'envoyer à la main depuis la ligne." });
     }
     apply(await fetchRows());
+  }
+
+  /** Supprime la demande, ses documents et ses déclarations (base), puis efface leurs fichiers du stockage. */
+  async function confirmDelete() {
+    if (!delDlg) return;
+    const row = delDlg.row;
+    setDelDlg({ ...delDlg, busy: true, error: null });
+    const { data, error } = await supabase.rpc("delete_cerfa_request", { p_id: row.id });
+    if (error) return setDelDlg((d) => (d ? { ...d, busy: false, error: error.message + " (la migration 099 est-elle passée ?)" } : d));
+    const res = (data ?? {}) as { documents?: { bucket: string; path: string }[]; cerfa_path?: string | null };
+    // fichiers : au mieux, la base est déjà à jour même si un fichier résiste
+    const byBucket = new Map<string, string[]>();
+    for (const d of res.documents ?? []) byBucket.set(d.bucket, [...(byBucket.get(d.bucket) ?? []), d.path]);
+    if (res.cerfa_path) byBucket.set("cerfa", [...(byBucket.get("cerfa") ?? []), res.cerfa_path]);
+    let leftovers = 0;
+    for (const [bucket, paths] of byBucket) {
+      const rm = await supabase.storage.from(bucket).remove(paths);
+      if (rm.error) leftovers += paths.length;
+    }
+    setDelDlg(null);
+    setMsg({ ok: true, text: `Demande de ${first(row.partners)?.name ?? "partenaire"} supprimée avec ses documents.${leftovers ? ` ${leftovers} fichier(s) n'ont pas pu être effacés du stockage (sans conséquence sur la liste).` : ""}` });
+    apply(await fetchRows());
+    loadMails();
   }
 
   function loadMails() {
@@ -460,6 +484,36 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
         );
       })()}
 
+      {delDlg && (() => {
+        const row = delDlg.row;
+        const docNames = (row.cerfa_request_documents ?? []).map((d) => first(d.documents)?.name).filter((n): n is string => !!n);
+        const nDecl = (row.cerfa_request_declarations ?? []).length;
+        const nMails = mails.filter((m) => m.request_id === row.id).length;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,10,30,0.45)] p-4" onClick={() => !delDlg.busy && setDelDlg(null)}>
+            <div role="dialog" aria-modal="true" className="max-h-[92vh] w-full max-w-[520px] overflow-auto rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-[var(--shadow)]" onClick={(e) => e.stopPropagation()}>
+              <h3 className="font-display text-[21px] font-black text-[var(--critical)]">Supprimer cette demande ?</h3>
+              <p className="mb-3 text-[12.5px] text-[var(--slate)]">{first(row.partners)?.name ?? "Partenaire"} · {fmtEuro(row.total_value)} · {CERFA_STATUS_LABEL[row.status]}</p>
+              <p className="mb-1.5 text-[13px] font-semibold text-[var(--navy)]">Seront supprimés définitivement :</p>
+              <ul className="mb-3 ml-5 list-disc text-[13px] text-[var(--navy)]">
+                <li>la demande de Cerfa</li>
+                {docNames.length > 0 && <li>{docNames.length} document{docNames.length > 1 ? "s" : ""} : {docNames.join(", ")}</li>}
+                {nDecl > 0 && <li>{nDecl} déclaration{nDecl > 1 ? "s" : ""} faite{nDecl > 1 ? "s" : ""} par le lien</li>}
+                {row.cerfa_path && <li>le <strong>Cerfa émis</strong> ({row.cerfa_name ?? "PDF"})</li>}
+                {nMails > 0 && <li>l&apos;historique de {nMails} envoi{nMails > 1 ? "s" : ""} par mail</li>}
+              </ul>
+              {row.status === "emise" && <div className="mb-3 rounded-lg bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--warn)]">Ce reçu fiscal a déjà été émis : le partenaire l&apos;a peut-être déjà reçu par mail.</div>}
+              <p className="mb-3 text-[12.5px] font-semibold text-[var(--critical)]">Cette action est irréversible.</p>
+              {delDlg.error && <div className="mb-3 rounded-lg bg-[var(--critical-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--critical)]">{delDlg.error}</div>}
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={delDlg.busy} onClick={() => setDelDlg(null)} className="rounded-[40px] border-[1.5px] border-[var(--border)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--slate)]">Annuler</button>
+                <button type="button" disabled={delDlg.busy} onClick={confirmDelete} className="rounded-[40px] bg-[var(--critical)] px-4 py-2 font-display text-[12.5px] font-bold text-white disabled:opacity-50">{delDlg.busy ? "Suppression…" : "Supprimer définitivement"}</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {mailDlg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,10,30,0.45)] p-4" onClick={() => !mailDlg.busy && setMailDlg(null)}>
           <div role="dialog" aria-modal="true" className="max-h-[92vh] w-full max-w-[540px] overflow-auto rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-[var(--shadow)]" onClick={(e) => e.stopPropagation()}>
@@ -607,6 +661,14 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                     <button type="button" onClick={() => openMail(r)} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--panel-fg)]">
                       ✉ {mails.some((m) => m.request_id === r.id && m.status === "envoye") ? "Renvoyer par mail" : "Envoyer par mail"}
                     </button>
+                  )}
+                  {canIssue && (
+                    <>
+                      <span className="flex-1" />
+                      <button type="button" onClick={() => setDelDlg({ row: r, busy: false, error: null })} className="rounded-[40px] border-[1.5px] border-[var(--border)] px-3.5 py-2 font-display text-[12px] font-bold text-[var(--slate)] hover:border-[var(--critical)] hover:bg-[var(--critical-bg)] hover:text-[var(--critical)]">
+                        Supprimer
+                      </button>
+                    </>
                   )}
                 </div>
 
