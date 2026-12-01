@@ -1,5 +1,6 @@
 import PresenceBar from "@/components/PresenceBar";
 import NotificationPopup from "@/components/NotificationPopup";
+import AckAlert from "@/components/AckAlert";
 
 export default function LogisticienLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -7,6 +8,7 @@ export default function LogisticienLayout({ children }: { children: React.ReactN
       {/* le logisticien apparaît comme connecté pour l'équipe, mais ne voit pas le bandeau (pas de place perdue sur son téléphone) */}
       <PresenceBar channel="team" hidden />
       <NotificationPopup />
+      <AckAlert />
       {children}
     </div>
   );

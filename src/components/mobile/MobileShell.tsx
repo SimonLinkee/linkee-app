@@ -8,6 +8,7 @@ import { canAdminCity } from "@/lib/roles";
 import LinkeeLogo from "@/components/LinkeeLogo";
 import NotificationBell from "@/components/NotificationBell";
 import NotificationPopup from "@/components/NotificationPopup";
+import AckAlert from "@/components/AckAlert";
 
 /** Frame of the Superadmin's mobile app: slim header (home, city), one column, no side menu. */
 function Frame({ children }: { children: ReactNode }) {
@@ -55,6 +56,7 @@ function Frame({ children }: { children: ReactNode }) {
         <NotificationBell align="right" size="lg" label="Notifications" />
       </div>
       <NotificationPopup />
+      <AckAlert />
       {/* key: switching city remounts the page so it reloads that city's data */}
       <main key={city?.id ?? "none"}>{!ready ? <p className="py-10 text-center text-[14px] text-[var(--slate)]">Chargement…</p> : children}</main>
     </div>

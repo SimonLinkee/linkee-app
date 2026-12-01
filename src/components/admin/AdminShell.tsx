@@ -1,6 +1,7 @@
 "use client";
 
 import NotificationPopup from "@/components/NotificationPopup";
+import AckAlert from "@/components/AckAlert";
 import { useEffect, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { CityProvider, useCity } from "@/components/admin/CityContext";
@@ -33,6 +34,7 @@ function Frame({ children }: { children: ReactNode }) {
         <div className="h-1.5 w-full transition-colors" style={{ background: !ready ? "transparent" : isAll ? "linear-gradient(90deg,#2a78d6,#eb6834,#1baf7a,#B23B72,#7C5CD9)" : (city?.color ?? "transparent") }} />
         {ready && <TopBarV2 />}
         {ready && <NotificationPopup />}
+        {ready && <AckAlert />}
         {/* key: switching city remounts the page so it reloads that city's data */}
         <main key={isAll ? "all" : (city?.id ?? "none")} className="px-[38px] py-6 pb-[60px]">{!ready ? null : blocked ? (
           <div className="mx-auto mt-10 max-w-[520px] rounded-[20px] border border-dashed border-[var(--border)] bg-[var(--card)] px-6 py-10 text-center">
