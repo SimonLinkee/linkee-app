@@ -153,6 +153,16 @@ function Home({ token, info, go }: { token: string; info: Info; go: (v: View) =>
         </span>
         <span className="text-[24px]" aria-hidden="true">→</span>
       </button>
+      {upcoming.length > 0 && (
+        <button type="button" onClick={() => document.getElementById("annuler")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="flex min-h-[84px] items-center gap-4 rounded-[20px] bg-[#d64545] px-5 py-4 text-left text-white shadow-[0_10px_24px_-10px_rgba(214,69,69,0.8)]">
+          <span className="flex h-[52px] w-[52px] flex-none items-center justify-center rounded-full bg-white/25 text-[26px]">✖</span>
+          <span className="flex-1">
+            <strong className="block font-display text-[22px] leading-tight">Une collecte à annuler ?</strong>
+            <span className="text-[13px] opacity-95">Jusqu&apos;à 1 heure avant l&apos;heure prévue, en quelques secondes.</span>
+          </span>
+          <span className="text-[24px]" aria-hidden="true">↓</span>
+        </button>
+      )}
       {next && (
         <div className="flex items-center gap-3 rounded-[14px] bg-[#e3f5f9] px-3.5 py-3 text-[14px] text-[#04262e]">
           <span className="text-[22px]">🚚</span>
@@ -163,7 +173,7 @@ function Home({ token, info, go }: { token: string; info: Info; go: (v: View) =>
         </div>
       )}
       {(upcoming.length > 0 || cancelMsg) && (
-        <section className={boxCls}>
+        <section id="annuler" className={`${boxCls} scroll-mt-4`}>
           <h2 className="mb-1.5 text-[11px] font-bold tracking-[0.07em] text-[var(--slate)] uppercase">Vos prochaines collectes</h2>
           {cancelMsg && <div className={`mb-2 rounded-xl px-3 py-2 text-[13px] font-semibold ${cancelMsg.ok ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--critical-bg)] text-[var(--critical)]"}`}>{cancelMsg.text}</div>}
           {upcoming.map((c) => (

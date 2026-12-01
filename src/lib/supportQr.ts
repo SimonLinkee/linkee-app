@@ -59,50 +59,79 @@ export async function drawSupport(o: { url: string; name: string; logoUrl?: stri
     const lw = 520;
     ctx.drawImage(linkee, (W - lw) / 2, 70, lw, (linkee.height * lw) / linkee.width);
   }
-  text("ANTI-GASPI · COLLECTES · DISTRIBUTIONS", 318, 26, TURQ, true);
-  text("Un don à nous confier ?", 405, 58, NAVY, true);
-  text("Un don à déclarer (Cerfa) ?", 480, 58, NAVY, true);
-  text("Scannez le QR code pour accéder à votre espace", 566, 36, SLATE);
+  text("VOTRE ESPACE PARTENAIRE · ANTI-GASPI", 318, 26, TURQ, true);
 
-  // le QR code, dans une carte blanche arrondie
-  const qs = 640;
+  // deux étiquettes côte à côte, alignées, texte centré : vert = déclarer un don, rose = demander ou annuler une collecte
+  const labels = [
+    { lines: ["Déclarer un don"], color: "#c6f56f" },
+    { lines: ["Demander ou annuler", "une collecte"], color: "#ffb3d1" },
+  ];
+  const PH = 150, PY = 420, GAPX = 36, PAD = 48;
+  let size = 54;
+  const widthsAt = (sz: number) => {
+    ctx.font = `bold ${sz}px ${FONT}`;
+    return labels.map((l) => PAD * 2 + Math.max(...l.lines.map((t) => ctx.measureText(t).width)));
+  };
+  let widths = widthsAt(size);
+  while (widths.reduce((a, b) => a + b, 0) + GAPX > W - 120 && size > 28) {
+    size -= 2;
+    widths = widthsAt(size);
+  }
+  let px = (W - (widths.reduce((a, b) => a + b, 0) + GAPX)) / 2;
+  labels.forEach((l, i) => {
+    const pw = widths[i];
+    roundRect(ctx, px, PY, pw, PH, PH / 2);
+    ctx.fillStyle = l.color;
+    ctx.fill();
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    ctx.fillStyle = NAVY;
+    ctx.font = `bold ${size}px ${FONT}`;
+    const lh = size * 1.2;
+    l.lines.forEach((t, k) => ctx.fillText(t, px + pw / 2, PY + PH / 2 + (k - (l.lines.length - 1) / 2) * lh + 2));
+    px += pw + GAPX;
+  });
+
+  // le QR code, grand, dans une carte blanche arrondie
+  const qs = 750;
   const qr = document.createElement("canvas");
   await QRCode.toCanvas(qr, o.url, { errorCorrectionLevel: "Q", margin: 0, width: qs, color: { dark: NAVY, light: "#ffffff" } });
-  const cx = (W - qs) / 2 - 50;
-  roundRect(ctx, cx, 650, qs + 100, qs + 100, 48);
+  const cx = (W - qs) / 2 - 40;
+  roundRect(ctx, cx, 600, qs + 80, qs + 80, 48);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.lineWidth = 3;
   ctx.strokeStyle = LINE;
   ctx.stroke();
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(qr, (W - qs) / 2, 700, qs, qs);
+  ctx.drawImage(qr, (W - qs) / 2, 640, qs, qs);
   ctx.imageSmoothingEnabled = true;
 
-  text("Aucune application à installer, aucun compte à créer.", 1415, 30, SLATE);
+  text("Scannez le QR code avec l'appareil photo de votre téléphone", 1452, 32, NAVY, true);
+  text("Aucune application à installer, aucun compte à créer.", 1498, 28, SLATE);
   ctx.fillStyle = LINE;
-  ctx.fillRect(160, 1493, W - 320, 3);
+  ctx.fillRect(160, 1552, W - 320, 3);
 
   // le logo du partenaire (ou ses initiales)
-  const py = 1512;
+  const py = 1568;
   if (partnerLogo) {
-    const maxW = 420, maxH = 120;
+    const maxW = 420, maxH = 80;
     const k = Math.min(maxW / partnerLogo.width, maxH / partnerLogo.height);
     const lw = partnerLogo.width * k, lh = partnerLogo.height * k;
     ctx.drawImage(partnerLogo, (W - lw) / 2, py + (maxH - lh) / 2, lw, lh);
   } else {
     ctx.fillStyle = ORANGE;
     ctx.beginPath();
-    ctx.arc(W / 2, py + 60, 60, 0, Math.PI * 2);
+    ctx.arc(W / 2, py + 40, 40, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#ffffff";
-    ctx.font = `bold 50px ${FONT}`;
+    ctx.font = `bold 36px ${FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(initials(o.name), W / 2, py + 62);
+    ctx.fillText(initials(o.name), W / 2, py + 42);
   }
-  text(o.name, py + 130, 34, NAVY, true);
-  text("Partenaire anti-gaspi avec Linkee", py + 178, 26, SLATE);
+  text(o.name, py + 92, 32, NAVY, true);
+  text("Partenaire anti-gaspi avec Linkee", py + 134, 24, SLATE);
   return canvas;
 }
 
