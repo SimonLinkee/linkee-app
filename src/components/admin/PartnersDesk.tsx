@@ -675,36 +675,51 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
             initials(e.name)
           )}
         </span>
-        <span className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-bold text-[var(--navy)]">{e.name}</div>
-          <div className="truncate text-[11px] text-[var(--slate)]">
-            {e.cat}
-            {e.kind === "partner" && e.activityStatus && e.activityStatus !== "Non défini" ? ` · ${e.activityStatus}` : ""}
-          </div>
-        </span>
-        <span className="flex flex-none flex-col items-end gap-1">
-          {e.kind === "beneficiaire" && e.pinned && (
-            <span className="rounded-[40px] bg-[#2a78d6] px-1.5 py-0.5 text-[9px] font-bold text-white uppercase">Linkee</span>
-          )}
-          {e.kind === "partner" && (
-            <button
-              type="button"
-              disabled={readOnly}
-              title={e.benevoleOnly ? "Link citoyen activé — cliquer pour repasser en camion" : "Activer le Link citoyen (collecte à pied / à vélo)"}
-              onClick={(ev) => { ev.stopPropagation(); void toggleCitizen(e); }}
-              className="rounded-[40px] border px-1.5 py-0.5 text-[9px] font-bold uppercase disabled:cursor-default"
-              style={e.benevoleOnly ? { background: "#eb6834", borderColor: "#eb6834", color: "#fff" } : { background: "transparent", borderColor: "var(--border)", color: "var(--muted)" }}
-            >
-              {e.benevoleOnly ? "🚶 Citoyen" : "Citoyen"}
-            </button>
-          )}
-          {e.kind === "partner" && e.active && e.rythme && (
-            <span className="rounded-[40px] px-1.5 py-0.5 text-[9px] font-bold text-white uppercase" style={{ background: RYTHME_OPTIONS.find((o) => o.k === e.rythme)?.color }}>
-              {rythmeLabel(e.rythme)}
+        {e.kind === "partner" ? (
+          <>
+            <span className="min-w-0 flex-1 md:max-w-[290px] md:flex-none md:basis-[290px]">
+              <div className="truncate text-[13px] font-bold text-[var(--navy)]">{e.name}</div>
+              <div className="truncate text-[11px] text-[var(--slate)]">
+                <span className="md:hidden">{e.cat}{e.activityStatus && e.activityStatus !== "Non défini" ? ` · ${e.activityStatus}` : ""}</span>
+                <span className="hidden md:inline">{e.activityStatus && e.activityStatus !== "Non défini" ? e.activityStatus : ""}</span>
+              </div>
             </span>
-          )}
-          <span className={`h-2 w-2 rounded-full ${e.active ? "bg-[var(--good)]" : "bg-[var(--muted)]"}`} />
-        </span>
+            {/* colonnes alignées d'une ligne à l'autre, dans la moitié gauche : typologie · rythme · mode de collecte */}
+            <span className="hidden w-[170px] flex-none truncate text-[12px] font-semibold text-[var(--slate)] md:block">{e.cat}</span>
+            <span className="hidden w-[92px] flex-none md:block">
+              {e.rythme && (
+                <span className="inline-block rounded-[40px] px-2 py-0.5 text-[10px] font-bold text-white uppercase" style={{ background: RYTHME_OPTIONS.find((o) => o.k === e.rythme)?.color }}>
+                  {e.rythme === "regulier" ? "Récurrent" : "Ponctuel"}
+                </span>
+              )}
+            </span>
+            <span className="hidden w-[104px] flex-none md:block">
+              <button
+                type="button"
+                disabled={readOnly}
+                title={e.benevoleOnly ? "Link citoyen (à pied / à vélo) — cliquer pour repasser en camion" : "Collecte pro par le camion — cliquer pour activer le Link citoyen"}
+                onClick={(ev) => { ev.stopPropagation(); void toggleCitizen(e); }}
+                className="rounded-[40px] border px-2.5 py-0.5 text-[10px] font-bold uppercase disabled:cursor-default"
+                style={e.benevoleOnly ? { background: "#eb6834", borderColor: "#eb6834", color: "#fff" } : { background: "transparent", borderColor: "var(--navy)", color: "var(--navy)" }}
+              >
+                {e.benevoleOnly ? "🚶 Citoyen" : "🚚 Pro"}
+              </button>
+            </span>
+            <span className="min-w-0 flex-1" />
+            <span className={`h-2 w-2 flex-none rounded-full ${e.active ? "bg-[var(--good)]" : "bg-[var(--muted)]"}`} />
+          </>
+        ) : (
+          <>
+            <span className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-bold text-[var(--navy)]">{e.name}</div>
+              <div className="truncate text-[11px] text-[var(--slate)]">{e.cat}</div>
+            </span>
+            <span className="flex flex-none flex-col items-end gap-1">
+              {e.pinned && <span className="rounded-[40px] bg-[#2a78d6] px-1.5 py-0.5 text-[9px] font-bold text-white uppercase">Linkee</span>}
+              <span className={`h-2 w-2 rounded-full ${e.active ? "bg-[var(--good)]" : "bg-[var(--muted)]"}`} />
+            </span>
+          </>
+        )}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 flex-none text-[var(--slate)] transition-transform ${active ? "rotate-180" : ""}`} aria-hidden="true"><path d="M6 9 L12 15 L18 9" /></svg>
         {!readOnly && (
           <button
