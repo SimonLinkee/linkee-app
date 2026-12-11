@@ -32,6 +32,8 @@ export type LinkerLink = {
   taker_name: string | null; // « Marie D. » : le Linker qui a pris le Link (migration 103)
   taker_character: string | null;
   taker_level: number | null;
+  team_note: string | null; // message de l'antenne sur ce Link (migration 110)
+  motif: string | null; // motif si le Link a été annulé par l'antenne
 };
 
 export async function fetchLinkerLinks(supabase: SupabaseClient): Promise<LinkerLink[]> {

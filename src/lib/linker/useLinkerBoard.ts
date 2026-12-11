@@ -84,7 +84,7 @@ export function useLinkerBoard() {
   const taken = useMemo(() => all.filter((l) => l.linker_id && l.linker_id !== linker?.id && (l.status === "acceptee" || l.status === "collectee")), [all, linker]);
 
   /** Mes Links : à venir (acceptés / récupérés, du plus proche au plus lointain) et déjà faits (les plus récents d'abord). */
-  const mine = useMemo(() => all.filter((l) => l.linker_id && l.linker_id === linker?.id && (l.status === "acceptee" || l.status === "collectee")), [all, linker]);
+  const mine = useMemo(() => all.filter((l) => l.linker_id && l.linker_id === linker?.id && (l.status === "acceptee" || l.status === "collectee" || (l.status === "annulee" && l.window_date >= new Date().toISOString().slice(0, 10)))), [all, linker]);
   const done = useMemo(() => all.filter((l) => l.linker_id && l.linker_id === linker?.id && l.status === "livree").sort((a, b) => b.window_date.localeCompare(a.window_date)).slice(0, 15), [all, linker]);
 
   return { ready, linker, loading, available, taken, mine, done };

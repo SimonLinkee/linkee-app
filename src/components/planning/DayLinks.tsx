@@ -10,6 +10,7 @@ type Rel = { name: string } | { name: string }[] | null;
 type LinkRow = {
   id: string; status: string; kg_estime: number; weight_actual: number | null; is_fresh: boolean; denree: string | null;
   window_from: string; window_to: string; linker_id: string | null; created_at: string; accepted_at: string | null;
+  team_note: string | null; motif: string | null; beneficiary_id: string | null;
   partners: Rel; beneficiaries: Rel;
 };
 type LinkerRow = { id: string; level: number; cold_ok: boolean; profiles: Profile | Profile[] | null };
@@ -30,21 +31,26 @@ export default function DayLinks({ cityId, day, canAssign }: { cityId: string; d
   const [links, setLinks] = useState<LinkRow[]>([]);
   const [linkers, setLinkers] = useState<LinkerRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const [assos, setAssos] = useState<{ id: string; name: string }[]>([]);
+  // actions de gestion d'un Link : commentaire, modification, annulation (une seule zone ouverte à la fois)
+  const [panel, setPanel] = useState<{ id: string; mode: "note" | "edit" | "cancel" } | null>(null);
+  const [draft, setDraft] = useState({ text: "", kg: "", from: "", to: "", dest: "" });
 
   const load = useCallback(async () => {
-    const [l, k] = await Promise.all([
+    const [l, k, b] = await Promise.all([
       supabase
         .from("links")
-        .select("id,status,kg_estime,weight_actual,is_fresh,denree,window_from,window_to,linker_id,created_at,accepted_at,partners(name),beneficiaries(name)")
+        .select("id,status,kg_estime,weight_actual,is_fresh,denree,window_from,window_to,linker_id,created_at,accepted_at,team_note,motif,beneficiary_id,partners(name),beneficiaries(name)")
         .eq("city_id", cityId)
         .eq("window_date", day)
-        .neq("status", "annulee")
         .order("window_from"),
       supabase.from("linkers").select("id,level,cold_ok,profiles(full_name,email)").eq("city_id", cityId),
+      supabase.from("beneficiaries").select("id,name").eq("city_id", cityId).eq("active", true).is("deleted_at", null).order("name"),
     ]);
     if (l.error) return setLinks([]); // sans les migrations des Links : rien à afficher
     setLinks((l.data ?? []) as unknown as LinkRow[]);
     setLinkers((k.data ?? []) as unknown as LinkerRow[]);
+    setAssos((b.data ?? []) as { id: string; name: string }[]);
   }, [supabase, cityId, day]);
 
   useEffect(() => {
@@ -62,6 +68,35 @@ export default function DayLinks({ cityId, day, canAssign }: { cityId: string; d
     }
     const { error } = await supabase.rpc("assign_link", { p_link_id: l.id, p_linker_id: linkerId });
     if (error) setMsg("Attribution impossible : " + error.message);
+    await load();
+  }
+
+
+  function openPanel(l: LinkRow, mode: "note" | "edit" | "cancel") {
+    if (panel?.id === l.id && panel.mode === mode) return setPanel(null);
+    setDraft({ text: mode === "note" ? (l.team_note ?? "") : "", kg: String(l.kg_estime), from: l.window_from.slice(0, 5), to: l.window_to.slice(0, 5), dest: l.beneficiary_id ?? "" });
+    setPanel({ id: l.id, mode });
+  }
+  async function patch(id: string, upd: Record<string, unknown>) {
+    setMsg(null);
+    const { error } = await supabase.from("links").update(upd).eq("id", id);
+    if (error) return setMsg("Modification impossible : " + error.message + " (la migration 110 est-elle passée ?)");
+    setPanel(null);
+    await load();
+  }
+  const saveNote = (l: LinkRow) => patch(l.id, { team_note: draft.text.trim() || null });
+  const saveEdit = (l: LinkRow) => {
+    const kg = parseFloat(draft.kg.replace(",", "."));
+    if (!(kg > 0) || !draft.from || !draft.to || draft.to <= draft.from) return setMsg("Indique un poids et une plage horaire valides.");
+    return patch(l.id, { kg_estime: kg, window_from: draft.from, window_to: draft.to, beneficiary_id: draft.dest || null });
+  };
+  const cancelLink = (l: LinkRow) => patch(l.id, { status: "annulee", motif: draft.text.trim() || "Annulé par l'antenne", cancelled_at: new Date().toISOString() });
+  const restoreLink = (l: LinkRow) => patch(l.id, { status: l.linker_id ? "acceptee" : "proposee", motif: null, cancelled_at: null });
+  async function removeLink(l: LinkRow) {
+    if (!window.confirm("Supprimer définitivement ce Link ? " + (l.linker_id ? "Le Linker en sera prévenu. " : "") + "Cette action est irréversible.")) return;
+    setMsg(null);
+    const { error } = await supabase.from("links").delete().eq("id", l.id);
+    if (error) return setMsg("Suppression impossible : " + error.message);
     await load();
   }
 
@@ -100,6 +135,45 @@ export default function DayLinks({ cityId, day, canAssign }: { cityId: string; d
                       <option key={k.id} value={k.id}>{nameOf(k.profiles)} · niv. {k.level}{l.is_fresh && !k.cold_ok ? " · sans sac isotherme" : ""}</option>
                     ))}
                 </select>
+              )}
+              {canAssign && (
+                <span className="flex flex-none items-center gap-1">
+                  {l.status !== "annulee" && l.status !== "livree" && (
+                    <>
+                      <button type="button" title="Commentaire visible par le Linker" onClick={() => openPanel(l, "note")} className={`h-8 rounded-[10px] border px-2 text-[12px] font-bold ${l.team_note ? "border-[#e2b93b] bg-[#fff4c9] text-[#5b4300]" : "border-[var(--border)] text-[var(--navy)]"}`}>💬</button>
+                      <button type="button" title="Modifier poids, horaire, destination" onClick={() => openPanel(l, "edit")} className="h-8 rounded-[10px] border border-[var(--border)] px-2 text-[12px] font-bold text-[var(--navy)]">✎</button>
+                      <button type="button" title="Annuler ce Link" onClick={() => openPanel(l, "cancel")} className="h-8 rounded-[10px] border border-[var(--border)] px-2 text-[12px] font-bold text-[var(--critical)]">✖</button>
+                    </>
+                  )}
+                  {l.status === "annulee" && <button type="button" onClick={() => void restoreLink(l)} className="h-8 rounded-[10px] border border-[var(--border)] px-2.5 text-[12px] font-bold text-[var(--navy)]">↺ Rétablir</button>}
+                  <button type="button" title="Supprimer définitivement" onClick={() => void removeLink(l)} className="h-8 rounded-[10px] border border-[var(--border)] px-2 text-[12px] font-bold text-[var(--slate)]">🗑</button>
+                </span>
+              )}
+              {l.team_note && panel?.id !== l.id && <div className="basis-full rounded-lg border border-[#e2b93b] bg-[#fff4c9] px-2 py-1 text-[12px] font-semibold text-[#5b4300]">💬 {l.team_note}{l.linker_id ? " · visible par le Linker" : ""}</div>}
+              {l.status === "annulee" && l.motif && <div className="basis-full text-[11.5px] font-semibold text-[var(--critical)]">Motif : {l.motif}</div>}
+              {panel?.id === l.id && panel.mode === "note" && (
+                <div className="flex basis-full items-center gap-2">
+                  <input value={draft.text} onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))} placeholder="Message pour le Linker (accès, consigne, changement…)" className="h-8 min-w-0 flex-1 rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] px-2.5 text-[12.5px] outline-none" />
+                  <button type="button" onClick={() => void saveNote(l)} className="h-8 rounded-[10px] bg-[var(--navy-deep)] px-3 text-[12px] font-bold text-[var(--panel-fg)]">Enregistrer</button>
+                </div>
+              )}
+              {panel?.id === l.id && panel.mode === "edit" && (
+                <div className="flex basis-full flex-wrap items-center gap-2 text-[12px] font-semibold text-[var(--slate)]">
+                  <label className="flex items-center gap-1">kg <input value={draft.kg} onChange={(e) => setDraft((d) => ({ ...d, kg: e.target.value }))} inputMode="decimal" className="h-8 w-[64px] rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] px-2 text-[12.5px] outline-none" /></label>
+                  <label className="flex items-center gap-1">de <input type="time" value={draft.from} onChange={(e) => setDraft((d) => ({ ...d, from: e.target.value }))} className="h-8 rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] px-2 text-[12.5px] outline-none" /></label>
+                  <label className="flex items-center gap-1">à <input type="time" value={draft.to} onChange={(e) => setDraft((d) => ({ ...d, to: e.target.value }))} className="h-8 rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] px-2 text-[12.5px] outline-none" /></label>
+                  <select value={draft.dest} onChange={(e) => setDraft((d) => ({ ...d, dest: e.target.value }))} className="h-8 max-w-[220px] rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] px-2 text-[12.5px] outline-none">
+                    <option value="">Destination à définir</option>
+                    {assos.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                  <button type="button" onClick={() => void saveEdit(l)} className="h-8 rounded-[10px] bg-[var(--navy-deep)] px-3 text-[12px] font-bold text-[var(--panel-fg)]">Enregistrer</button>
+                </div>
+              )}
+              {panel?.id === l.id && panel.mode === "cancel" && (
+                <div className="flex basis-full items-center gap-2">
+                  <input value={draft.text} onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))} placeholder="Motif de l'annulation (le Linker le verra)" className="h-8 min-w-0 flex-1 rounded-[10px] border border-[var(--border)] bg-[var(--input-bg)] px-2.5 text-[12.5px] outline-none" />
+                  <button type="button" onClick={() => void cancelLink(l)} className="h-8 rounded-[10px] bg-[var(--critical)] px-3 text-[12px] font-bold text-white">Annuler le Link</button>
+                </div>
               )}
             </div>
           );

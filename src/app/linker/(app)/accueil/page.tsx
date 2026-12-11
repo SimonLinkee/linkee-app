@@ -79,19 +79,30 @@ export default function LinkerAccueilPage() {
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-2">
           <h2 className="font-display text-[17px] font-black text-[var(--navy)]">Mes Links à venir ({mine.length})</h2>
-          {mine.map((r) => (
-            <Link key={r.id} href={`/linker/link/${r.id}`} className="rounded-[18px] border-2 border-[var(--good)] bg-[var(--card)] p-3">
-              <span className="flex items-center justify-between gap-2">
-                <span className="font-display text-[15px] font-extrabold text-[var(--navy)]">{fmtDay(r.window_date)} · {fmtWin(r)}</span>
-                <span className="rounded-[40px] bg-[var(--good-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--good)]">{r.status === "collectee" ? "récupéré" : "accepté"}</span>
-              </span>
-              <span className="mt-1 block text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg</span></span>
-              {r.partner_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.partner_address}</span>}
-              {r.beneficiary_name && <span className="mt-1 block text-[13px] font-bold text-[var(--navy)]">🏠 Livrer à : {r.beneficiary_name}</span>}
-              {r.beneficiary_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.beneficiary_address}</span>}
-              <span className="mt-1 block text-[11.5px] font-bold text-[#eb6834]">Voir la fiche et les contacts →</span>
-            </Link>
-          ))}
+          {mine.map((r) => {
+            const tel = (r.beneficiary_contacts ?? []).find((c) => c.tel)?.tel;
+            const cancelled = r.status === "annulee";
+            return (
+              <div key={r.id} className={`rounded-[18px] border-2 bg-[var(--card)] p-3 ${cancelled ? "border-[var(--critical)] opacity-80" : "border-[var(--good)]"}`}>
+                <Link href={`/linker/link/${r.id}`} className="block">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="font-display text-[15px] font-extrabold text-[var(--navy)]">{fmtDay(r.window_date)} · {fmtWin(r)}</span>
+                    <span className="rounded-[40px] px-2.5 py-0.5 text-[11px] font-bold" style={cancelled ? { background: "var(--critical-bg)", color: "var(--critical)" } : { background: "var(--good-bg)", color: "var(--good)" }}>{cancelled ? "annulé" : r.status === "collectee" ? "récupéré" : "accepté"}</span>
+                  </span>
+                  <span className="mt-1 block text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg</span></span>
+                  {r.partner_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.partner_address}</span>}
+                  {r.beneficiary_name && <span className="mt-1 block text-[13px] font-bold text-[var(--navy)]">🏠 Livrer à : {r.beneficiary_name}</span>}
+                  {r.beneficiary_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.beneficiary_address}</span>}
+                  {cancelled && r.motif && <span className="mt-1 block text-[12px] font-bold text-[var(--critical)]">{r.motif}</span>}
+                  {r.team_note && !cancelled && <span className="mt-1 block rounded-[10px] bg-[#fff4c9] px-2.5 py-1.5 text-[12px] font-semibold text-[#5b4300]">💬 {r.team_note}</span>}
+                  <span className="mt-1 block text-[11.5px] font-bold text-[#eb6834]">Voir la fiche et les contacts →</span>
+                </Link>
+                {tel && !cancelled && (
+                  <a href={`tel:${tel}`} className="mt-2 flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[14px] font-bold text-white">📞 Contacter {r.beneficiary_name ?? "l'association"}</a>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

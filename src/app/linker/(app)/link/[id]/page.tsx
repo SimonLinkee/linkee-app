@@ -116,6 +116,12 @@ export default function LinkFichePage() {
         </span>
         <h1 className="mt-2 font-display text-[24px] font-black text-[var(--navy)]">{row.partner_name}</h1>
         <p className="text-[13px] font-semibold text-[var(--slate)]">{row.partner_address}</p>
+        {mine && row.status === "annulee" && (
+          <div className="mt-2 rounded-[14px] bg-[var(--critical-bg)] px-3.5 py-3 text-[13px] font-bold text-[var(--critical)]">❌ Ce Link a été annulé{row.motif ? ` : ${row.motif}` : "."}</div>
+        )}
+        {mine && row.team_note && (
+          <div className="mt-2 rounded-[14px] border-2 border-[#e2b93b] bg-[#fff4c9] px-3.5 py-3 text-[13px] font-semibold text-[#5b4300]">💬 <strong>Message de l&apos;antenne :</strong> {row.team_note}</div>
+        )}
         {row.denree && <p className="mt-1 text-[12.5px] font-bold text-[var(--navy)]">🧺 {row.denree}</p>}
         {chips.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -151,6 +157,12 @@ export default function LinkFichePage() {
           <div className="font-display text-[17px] font-extrabold text-[var(--navy)]">{row.beneficiary_name}</div>
           <div className="text-[12.5px] font-semibold text-[var(--slate)]">{row.beneficiary_address}</div>
           {dist != null && <div className="mt-1 text-[12px] font-bold text-[var(--navy)]">Trajet magasin → asso : {dist.toFixed(1)} km</div>}
+          {row.beneficiary_address && (
+            <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(row.beneficiary_address)}&travelmode=${linker?.transport === "velo" ? "bicycling" : "walking"}`} target="_blank" rel="noreferrer" className="mt-2 flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] border-2 border-[var(--border)] bg-white px-3 font-display text-[14px] font-bold text-[var(--navy)]">🧭 Y aller</a>
+          )}
+          {mine && (row.status === "acceptee" || row.status === "collectee") && (row.beneficiary_contacts ?? []).some((c) => c.tel) && (
+            <a href={`tel:${(row.beneficiary_contacts ?? []).find((c) => c.tel)!.tel}`} className="mt-2 flex min-h-[46px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[15px] font-bold text-white">📞 Contacter {row.beneficiary_name ?? "l'association"}</a>
+          )}
         </div>
 
         {row.status === "proposee" && !row.linker_id && (
