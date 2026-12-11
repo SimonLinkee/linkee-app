@@ -1,109 +1,89 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import CharSvg from "@/components/linker/CharSvg";
-import { useLinker } from "@/components/linker/LinkerContext";
-import { CATS, CH, characterSVG } from "@/lib/linker/characters";
-import { STAGES, computeOutfit, fullSetStyle, stageOf } from "@/lib/linker/gamification";
+import { useState } from "react";
+import { CH, type CharKey } from "@/lib/linker/characters";
 import { useLinkerBoard } from "@/lib/linker/useLinkerBoard";
+import type { ClickPoint } from "@/components/PointsMap";
+
+const PointsMap = dynamic(() => import("@/components/PointsMap"), { ssr: false, loading: () => <div className="flex h-[380px] items-center justify-center text-[13px] text-[var(--slate)]">Chargement de la carte…</div> });
+
+const fmtWin = (r: { window_from: string; window_to: string }) => `${r.window_from.slice(0, 5)} – ${r.window_to.slice(0, 5)}`;
+const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 
 export default function LinkerAccueilPage() {
-  const { ready, name, linker } = useLinker();
-  const { available, loading: boardLoading } = useLinkerBoard();
+  const { ready, linker, loading, available: withDist, taken } = useLinkerBoard();
+  const [view, setView] = useState<"map" | "list">("map");
+
+  const points: ClickPoint[] = withDist.filter((x) => x.g).map((x) => ({ id: x.link.id, lat: x.g!.lat, lng: x.g!.lng, label: x.link.partner_name ?? "Link", sub: `${fmtWin(x.link)} · ${x.link.kg_estime} kg`, color: x.link.is_fresh ? "#4fc1d6" : x.link.kg_estime > 25 ? "#2a78d6" : "#ff9a3c" }));
+
   if (!ready || !linker) return <p className="py-10 text-center text-[14px] font-semibold text-[var(--slate)]">Chargement…</p>;
 
-  const st = stageOf(linker.level);
-  const outfit = computeOutfit(linker.level, linker.chosen, linker.equipped, "cowboy");
-  const fs = fullSetStyle(outfit);
-  const max = linker.level >= 50;
-  const nextCat = CATS[linker.level % 10];
-
   return (
-    <div className="flex flex-col gap-4 pb-4">
+    <div className="flex flex-col gap-3 pb-4">
       <div className="flex items-center justify-between">
-        <div>
-          <div className="text-[12.5px] font-bold text-[var(--slate)]">Salut {name} 👋</div>
-          <h1 className="font-display text-[26px] leading-none font-black text-[var(--navy)]">{STAGES[st].title}</h1>
+        <h1 className="font-display text-[24px] leading-none font-black text-[var(--navy)]">📍 Links près de moi</h1>
+        <div className="flex rounded-[40px] bg-[var(--track)] p-1">
+          {(["map", "list"] as const).map((v) => (
+            <button key={v} type="button" onClick={() => setView(v)} className={`rounded-[40px] px-3 py-1.5 text-[13px] font-bold ${view === v ? "bg-[var(--card)] shadow" : "text-[var(--slate)]"}`}>
+              {v === "map" ? "🗺️" : "☰"}
+            </button>
+          ))}
         </div>
       </div>
+      <p className="-mt-1 text-[12px] font-semibold text-[var(--slate)]">
+        {withDist.length} à prendre · {linker.transport === "velo" ? "🚲 Vélo" : "🚶 À pied"}{linker.cold_ok ? " · 🧊 frais OK" : ""} · du plus proche au plus loin
+      </p>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-[18px] font-black text-[var(--navy)]">📍 Links près de moi</h2>
-          <Link href="/linker/carte" className="text-[12.5px] font-bold text-[var(--slate)] underline">Tout voir</Link>
-        </div>
-        {boardLoading ? (
-          <p className="text-[13px] text-[var(--slate)]">Chargement…</p>
-        ) : available.length === 0 ? (
-          <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-5 text-center text-[13px] font-semibold text-[var(--slate)]">Aucun Link à prendre pour l&apos;instant. Tu seras prévenu dès qu&apos;un partenaire en demande un.</p>
-        ) : (
-          available.slice(0, 3).map(({ link: r, dist }) => (
+      {loading ? (
+        <p className="py-10 text-center text-[13px] text-[var(--slate)]">Chargement des Links…</p>
+      ) : withDist.length === 0 ? (
+        <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-8 text-center text-[13px] font-semibold text-[var(--slate)]">
+          Aucun Link à prendre pour l&apos;instant. Reviens plus tard : tu seras prévenu dès qu&apos;un partenaire en demande un.
+        </p>
+      ) : view === "map" ? (
+        <PointsMap points={points} selectedId={null} onSelect={(id) => (window.location.href = `/linker/link/${id}`)} height={420} />
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          {withDist.map(({ link: r, dist }) => (
             <Link key={r.id} href={`/linker/link/${r.id}`} className="flex items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3">
-              <span className="flex h-11 w-11 flex-none items-center justify-center rounded-[14px] text-[22px]" style={{ background: r.is_fresh ? "#e0f4f7" : "#fff3c4" }}>{r.is_fresh ? "🧊" : "🎒"}</span>
+              <span className="flex h-12 w-12 flex-none items-center justify-center rounded-[14px] text-[22px]" style={{ background: r.is_fresh ? "#e0f4f7" : "#fff3c4" }}>
+                {r.is_fresh ? "🧊" : r.kg_estime > 25 ? "🚗" : "🎒"}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-display text-[16px] font-extrabold text-[var(--navy)]">{r.partner_name}</span>
+                <span className="block text-[12px] font-semibold text-[var(--slate)]">{fmtDay(r.window_date)} · {fmtWin(r)} · {r.kg_estime} kg</span>
+              </span>
+              {dist != null && (
+                <span className="text-right">
+                  <span className="block font-display text-[17px] font-black" style={{ color: "#eb6834" }}>{dist.toFixed(1)} km</span>
+                  <span className="block text-[10.5px] font-bold text-[var(--good)]">+1 level</span>
+                </span>
+              )}
+            </Link>
+          ))}
+        </div>
+      )}
+
+      {taken.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">Déjà pris ({taken.length})</h2>
+          {taken.map((r) => (
+            <div key={r.id} className="flex items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--track)] p-3">
+              <span className="flex h-11 w-11 flex-none items-center justify-center rounded-[14px] bg-[var(--card)] text-[22px]">{CH[r.taker_character as CharKey]?.e ?? "🙂"}</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-display text-[15px] font-extrabold text-[var(--navy)]">{r.partner_name}</span>
-                <span className="block text-[12px] font-semibold text-[var(--slate)]">{new Date(r.window_date + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })} · {r.window_from.slice(0, 5)} – {r.window_to.slice(0, 5)} · {r.kg_estime} kg</span>
+                <span className="block text-[12px] font-semibold text-[var(--slate)]">{fmtDay(r.window_date)} · {fmtWin(r)} · {r.kg_estime} kg</span>
               </span>
-              {dist != null && <span className="font-display text-[16px] font-black" style={{ color: "#eb6834" }}>{dist.toFixed(1)} km</span>}
-            </Link>
-          ))
-        )}
-      </div>
-
-      <div className="flex items-end justify-center overflow-hidden rounded-[26px] pt-4" style={{ height: 250, background: fs ? "linear-gradient(180deg,#fff3c4,#ffe0f0)" : "linear-gradient(180deg,#d9f3ff,#f4e9ff)" }}>
-        <CharSvg html={characterSVG(linker.character, { stage: st, outfit, aura: !!fs, auraColor: fs === "magicien" ? "#c9a8ff" : "#ffd76b", size: 210 })} />
-      </div>
-
-      <div className="flex items-center gap-2.5">
-        <span className="rounded-[16px] bg-[var(--navy-deep)] px-3.5 py-1.5 font-display text-[20px] font-black text-[var(--panel-fg)]">Level {linker.level}</span>
-        <span className="text-[13px] font-bold text-[var(--slate)]">{CH[linker.character].n} · {STAGES[st].name}</span>
-      </div>
-
-      <div className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3.5">
-        <div className="flex items-center justify-between text-[13px] font-bold text-[var(--navy)]">
-          <span>Prochain level</span>
-          <span style={{ color: "#eb6834" }}>{max ? "Niveau max" : "Livre 1 Link"}</span>
-        </div>
-        {!max && <p className="mt-1 text-[12px] font-semibold text-[var(--slate)]">Un Link livré = un level de plus, jusqu&apos;au level 50.</p>}
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3">
-          <div className="text-[11px] font-bold text-[var(--slate)]">🎁 Prochaine récompense</div>
-          <div className="mt-1.5 flex items-center gap-2">
-            <span className="flex h-11 w-11 items-center justify-center rounded-[13px] bg-[var(--input-bg)] text-[22px]" style={{ filter: "grayscale(1) opacity(.5)" }}>{max ? "" : nextCat.e}</span>
-            <div>
-              <div className="font-display text-[14px] font-extrabold text-[var(--navy)]">{max ? "—" : nextCat.n}</div>
-              <div className="text-[10.5px] font-bold text-[var(--slate)]">tu choisis le style</div>
+              <span className="text-right">
+                <span className="block text-[12.5px] font-extrabold text-[var(--navy)]">{r.taker_name ?? "Un Linker"}</span>
+                <span className="block text-[10.5px] font-bold text-[var(--slate)]">{r.status === "collectee" ? "collecté" : "pris"}{r.taker_level ? ` · lvl ${r.taker_level}` : ""}</span>
+              </span>
             </div>
-          </div>
+          ))}
         </div>
-        <div className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3">
-          <div className="text-[11px] font-bold text-[var(--slate)]">✨ Prochaine évolution</div>
-          <div className="mt-1.5 flex items-center gap-2">
-            <span className="h-11 w-11 flex-none overflow-hidden" style={{ filter: "grayscale(1) opacity(.4)" }}>{!max && <CharSvg html={characterSVG(linker.character, { stage: Math.min(5, st + 1), size: 44 })} />}</span>
-            <div>
-              <div className="font-display text-[14px] font-extrabold text-[var(--navy)]">{max ? "Légendaire" : STAGES[Math.min(5, st + 1)].title}</div>
-              <div className="text-[10.5px] font-bold text-[var(--slate)]">{max ? "atteint !" : `dans ${10 - (linker.level % 10 || 10) + (linker.level % 10 === 0 ? 0 : 0)} Link(s)`}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3.5 text-center">
-          <div className="font-display text-[26px] font-black text-[var(--good)]">{linker.kg_saved}</div>
-          <div className="text-[11.5px] font-bold text-[var(--slate)]">kg sauvés 🌍</div>
-        </div>
-        <div className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3.5 text-center">
-          <div className="font-display text-[26px] font-black text-[var(--blue,#2a78d6)]">{linker.links_done}</div>
-          <div className="text-[11.5px] font-bold text-[var(--slate)]">Links livrés 📦</div>
-        </div>
-      </div>
-
-      <Link href="/linker/carte" className="flex min-h-[54px] items-center justify-center rounded-[40px] bg-[var(--navy-deep)] font-display text-[16px] font-bold text-[var(--panel-fg)] shadow-[var(--shadow)]">
-        🗺️ Voir les Links près de moi
-      </Link>
+      )}
     </div>
   );
 }

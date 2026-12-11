@@ -45,7 +45,7 @@ export default function EvolutionPage() {
           <div className="font-display text-[28px] font-black" style={{ color: "#ffcf3d" }}>Ton Linker évolue !</div>
           <div className="mt-1 text-[15px] font-bold">{STAGES[from].title} → {STAGES[to].title}</div>
           <div className="mt-3 rounded-[14px] bg-white/15 px-4 py-2 text-[13px] font-bold">🎁 Accessoire d&apos;évolution exclusif débloqué</div>
-          <button type="button" onClick={() => router.replace("/linker/accueil")} className="mt-4 min-h-[50px] w-full rounded-[40px] bg-white font-display text-[16px] font-bold text-[var(--navy)]">
+          <button type="button" onClick={() => router.replace("/linker/progression")} className="mt-4 min-h-[50px] w-full rounded-[40px] bg-white font-display text-[16px] font-bold text-[var(--navy)]">
             Super !
           </button>
         </div>

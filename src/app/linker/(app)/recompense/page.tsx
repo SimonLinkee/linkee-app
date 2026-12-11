@@ -38,7 +38,7 @@ export default function RecompensePage() {
     setBusy(true);
     await patchLinker({ chosen: { ...linker!.chosen, [level]: pick } });
     setBusy(false);
-    router.push(milestone ? "/linker/evolution" : "/linker/accueil");
+    router.push(milestone ? "/linker/evolution" : "/linker/progression");
   }
 
   return (

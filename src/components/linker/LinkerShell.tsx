@@ -13,8 +13,8 @@ import LinkeeLogo from "@/components/LinkeeLogo";
 import AckAlert from "@/components/AckAlert";
 
 const TABS: { href: string; label: string; icon: ReactNode; accent?: boolean }[] = [
-  { href: "/linker/accueil", label: "Accueil", icon: <><path d="M4 11 L12 4 L20 11" /><path d="M6 10 V20 H18 V10" /></> },
-  { href: "/linker/carte", label: "Links", icon: <><path d="M12 21 C 8 16.5 5 13 5 9.5 A7 7 0 0 1 19 9.5 C 19 13 16 16.5 12 21 Z" /><circle cx="12" cy="9.5" r="2.3" /></> },
+  { href: "/linker/accueil", label: "Accueil", icon: <><path d="M12 21 C 8 16.5 5 13 5 9.5 A7 7 0 0 1 19 9.5 C 19 13 16 16.5 12 21 Z" /><circle cx="12" cy="9.5" r="2.3" /></> },
+  { href: "/linker/progression", label: "Progression", icon: <><path d="M12 3.5 L14.6 9 L20.5 9.7 L16.1 13.7 L17.3 19.6 L12 16.6 L6.7 19.6 L7.9 13.7 L3.5 9.7 L9.4 9 Z" /></> },
   { href: "/linker/garde-robe", label: "Garde-robe", icon: <><rect x="5" y="8" width="14" height="12" rx="2" /><path d="M9 8 V6 A3 3 0 0 1 15 6 V8" /></> },
   { href: "/linker/profil", label: "Profil", icon: <><circle cx="12" cy="8" r="3.6" /><path d="M4.5 20 C 5.5 15.5 8.3 13.3 12 13.3 C 15.7 13.3 18.5 15.5 19.5 20" /></> },
   { href: "/linker/remontees", label: "Remontées", accent: true, icon: <><path d="M4 5.5 A2 2 0 0 1 6 3.5 H18 A2 2 0 0 1 20 5.5 V15 A2 2 0 0 1 18 17 H10 L5 21 V17 H6 A2 2 0 0 1 4 15 Z" /><path d="M8.5 8.5 H15.5 M8.5 12 H13" /></> },
@@ -52,12 +52,12 @@ export default function LinkerShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="mx-auto max-w-[560px] px-4 pt-5">
-        {(pathname === "/linker/accueil" || pathname === "/linker/carte") && <BetaNote audience="linker" href="/linker/remontees" className="mb-4" />}
+        {(pathname === "/linker/accueil" || pathname === "/linker/progression") && <BetaNote audience="linker" href="/linker/remontees" className="mb-4" />}
         {children}
       </main>
       <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--border)] bg-[var(--card)] px-1 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+6px)] shadow-[0_-8px_24px_-16px_rgba(0,0,0,0.3)]">
         {TABS.map((t) => {
-          const on = pathname === t.href || pathname.startsWith(t.href + "/") || (t.href === "/linker/carte" && pathname.startsWith("/linker/link/"));
+          const on = pathname === t.href || pathname.startsWith(t.href + "/") || (t.href === "/linker/accueil" && pathname.startsWith("/linker/link/"));
           return (
             <Link
               key={t.href}
