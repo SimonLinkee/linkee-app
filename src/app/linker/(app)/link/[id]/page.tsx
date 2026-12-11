@@ -19,7 +19,7 @@ function PhoneList({ label, contacts, note }: { label: string; contacts: PhoneCo
     <div className="mt-2.5">
       <div className="text-[10.5px] font-bold tracking-[0.03em] text-[var(--slate)] uppercase">{label}</div>
       {list.map((c, i) => (
-        <a key={i} href={`tel:${c.tel}`} className="mt-1.5 flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[14px] font-bold text-white">
+        <a key={i} href={`tel:${c.tel}`} className="mt-1.5 flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--turquoise)] px-3 font-display text-[14px] font-bold text-[#04262e]">
           📞 {[c.nom, c.type].filter(Boolean).join(" · ") || "Appeler"} — {c.tel}
         </a>
       ))}
@@ -132,7 +132,7 @@ export default function LinkFichePage() {
             <p className="text-[13px] font-semibold text-[var(--slate)]">{row.partner_address}</p>
           </div>
           {mine && (row.status === "acceptee" || row.status === "collectee") && (row.partner_contacts ?? []).some((c) => c.tel) && (
-            <a href={`tel:${(row.partner_contacts ?? []).find((c) => c.tel)!.tel}`} aria-label={`Appeler ${row.partner_name ?? "le partenaire"}`} title="Appeler : le don est-il dispo ?" className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[22px] text-white">📞</a>
+            <a href={`tel:${(row.partner_contacts ?? []).find((c) => c.tel)!.tel}`} aria-label={`Appeler ${row.partner_name ?? "le partenaire"}`} title="Appeler : le don est-il dispo ?" className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-[var(--turquoise)] text-[22px] text-[#04262e]">📞</a>
           )}
         </div>
         {mine && row.status === "annulee" && (
@@ -179,7 +179,7 @@ export default function LinkFichePage() {
               <div className="text-[12.5px] font-semibold text-[var(--slate)]">{row.beneficiary_address}</div>
             </div>
             {mine && (row.status === "acceptee" || row.status === "collectee") && (row.beneficiary_contacts ?? []).some((c) => c.tel) && (
-              <a href={`tel:${(row.beneficiary_contacts ?? []).find((c) => c.tel)!.tel}`} aria-label={`Appeler ${row.beneficiary_name ?? "l'association"}`} className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[22px] text-white">📞</a>
+              <a href={`tel:${(row.beneficiary_contacts ?? []).find((c) => c.tel)!.tel}`} aria-label={`Appeler ${row.beneficiary_name ?? "l'association"}`} className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-[var(--turquoise)] text-[22px] text-[#04262e]">📞</a>
             )}
           </div>
           {dist != null && <div className="mt-1 text-[12px] font-bold text-[var(--navy)]">Trajet magasin → asso : {dist.toFixed(1)} km</div>}

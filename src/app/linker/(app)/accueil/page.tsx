@@ -97,7 +97,7 @@ export default function LinkerAccueilPage() {
                     <span className="block truncate text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg</span></span>
                     {r.partner_address && <span className="block truncate text-[12px] font-semibold text-[var(--slate)]">{r.partner_address}</span>}
                   </Link>
-                  {!cancelled && telPartner && <a href={`tel:${telPartner}`} aria-label={`Appeler ${r.partner_name ?? "le partenaire"}`} className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[20px] text-white">📞</a>}
+                  {!cancelled && telPartner && <a href={`tel:${telPartner}`} aria-label={`Appeler ${r.partner_name ?? "le partenaire"}`} className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--turquoise)] text-[20px] text-[#04262e]">📞</a>}
                 </div>
                 {(r.beneficiary_name || r.beneficiary_address) && (
                   <div className="mt-1.5 flex items-center gap-2">
@@ -105,7 +105,7 @@ export default function LinkerAccueilPage() {
                       {r.beneficiary_name && <span className="block truncate text-[13px] font-bold text-[var(--navy)]">🏠 Livrer à : {r.beneficiary_name}</span>}
                       {r.beneficiary_address && <span className="block truncate text-[12px] font-semibold text-[var(--slate)]">{r.beneficiary_address}</span>}
                     </Link>
-                    {!cancelled && tel && <a href={`tel:${tel}`} aria-label={`Appeler ${r.beneficiary_name ?? "l'association"}`} className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[20px] text-white">📞</a>}
+                    {!cancelled && tel && <a href={`tel:${tel}`} aria-label={`Appeler ${r.beneficiary_name ?? "l'association"}`} className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--turquoise)] text-[20px] text-[#04262e]">📞</a>}
                   </div>
                 )}
                 <Link href={`/linker/link/${r.id}`} className="mt-1 block">
