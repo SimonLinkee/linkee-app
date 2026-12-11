@@ -14,7 +14,7 @@ import { canAdminCity } from "@/lib/roles";
 const ORANGE = "#eb6834";
 type LinkerRow = { id: string; character: CharKey; level: number; mode: Mode; transport: "pied" | "velo"; radius_km: number; cold_ok: boolean; kg_saved: number; links_done: number; chosen: Record<number, StyleKey>; equipped: Record<number, number | "none">; profiles: { full_name: string | null; email: string | null; phone: string | null } | { full_name: string | null; email: string | null; phone: string | null }[] | null };
 type LinkedProfile = { full_name: string | null; phone: string | null };
-type LinkRow = { id: string; status: string; mode_required: string | null; linker_id: string | null; kg_estime: number; weight_actual: number | null; don_value: number | null; is_fresh: boolean; denree: string | null; window_date: string; window_from: string; window_to: string; is_demo: boolean; partners: { name: string } | { name: string }[] | null; beneficiaries: { name: string } | { name: string }[] | null; linkers: { character: CharKey; level: number; profiles: LinkedProfile | LinkedProfile[] | null } | { character: CharKey; level: number; profiles: LinkedProfile | LinkedProfile[] | null }[] | null };
+type LinkRow = { id: string; created_at: string; accepted_at: string | null; status: string; mode_required: string | null; linker_id: string | null; kg_estime: number; weight_actual: number | null; don_value: number | null; is_fresh: boolean; denree: string | null; window_date: string; window_from: string; window_to: string; is_demo: boolean; partners: { name: string } | { name: string }[] | null; beneficiaries: { name: string } | { name: string }[] | null; linkers: { character: CharKey; level: number; profiles: LinkedProfile | LinkedProfile[] | null } | { character: CharKey; level: number; profiles: LinkedProfile | LinkedProfile[] | null }[] | null };
 type Partner = { id: string; name: string; address: string | null; allow_backpack: boolean; allow_car: boolean };
 
 const STATUS_UI: Record<string, { l: string; bg: string; fg: string }> = {
@@ -24,6 +24,8 @@ const STATUS_UI: Record<string, { l: string; bg: string; fg: string }> = {
   livree: { l: "Livrée", bg: "var(--good-bg)", fg: "var(--good)" },
   annulee: { l: "Annulée", bg: "var(--critical-bg)", fg: "var(--critical)" },
 };
+/** « 12 min », « 1 h 20 », « 2 j » */
+const fmtDur = (min: number) => (min < 1 ? "< 1 min" : min < 60 ? `${Math.round(min)} min` : min < 1440 ? `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, "0")}` : `${Math.round(min / 1440)} j`);
 const first = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
 const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 
@@ -37,6 +39,7 @@ export default function LinksBenevolesAdminPage() {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [isSuperadmin, setIsSuperadmin] = useState(false);
+  const [nowMs] = useState(() => Date.now()); // pour « attend depuis… » (rafraîchi à chaque chargement de la page)
 
   useEffect(() => {
     (async () => {
@@ -52,7 +55,7 @@ export default function LinksBenevolesAdminPage() {
     setLoading(true);
     const [lk, lnk, pt] = await Promise.all([
       supabase.from("linkers").select("id,character,level,mode,transport,radius_km,cold_ok,kg_saved,links_done,chosen,equipped,profiles(full_name,email,phone)").eq("city_id", cityId).order("level", { ascending: false }),
-      supabase.from("links").select("id,status,mode_required,linker_id,kg_estime,weight_actual,don_value,is_fresh,denree,window_date,window_from,window_to,is_demo,partners(name),beneficiaries(name),linkers(character,level,profiles(full_name,phone))").eq("city_id", cityId).order("created_at", { ascending: false }).limit(100),
+      supabase.from("links").select("id,created_at,accepted_at,status,mode_required,linker_id,kg_estime,weight_actual,don_value,is_fresh,denree,window_date,window_from,window_to,is_demo,partners(name),beneficiaries(name),linkers(character,level,profiles(full_name,phone))").eq("city_id", cityId).order("created_at", { ascending: false }).limit(100),
       supabase.from("partners").select("id,name,address,allow_backpack,allow_car").eq("city_id", cityId).eq("active", true).is("deleted_at", null).order("name"),
     ]);
     if (lk.error) setMsg(lk.error.message + " (les migrations 019, 020 et 021 sont-elles passées ?)");
@@ -94,12 +97,19 @@ export default function LinksBenevolesAdminPage() {
     if (error) setMsg("Valeur du don non enregistrée : " + error.message);
   }
 
-  if (isAll) return <p className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--card)] px-5 py-8 text-center text-[13px] text-[var(--slate)]">Choisis une ville pour voir ses Links Bénévoles.</p>;
+  if (isAll) return <p className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--card)] px-5 py-8 text-center text-[13px] text-[var(--slate)]">Choisis une ville pour voir ses Links citoyens.</p>;
 
   const donTotal = links
     .filter((l) => l.status === "livree")
     .reduce((s, l) => { const kg = Number(l.weight_actual ?? l.kg_estime) || 0; return s + (l.don_value != null ? Number(l.don_value) : kg * DEFAULT_EUR_PER_KG); }, 0);
+  // délai entre la demande du Link et le moment où un Linker se positionne (ou est attribué)
+  const delays = links.filter((l) => l.accepted_at).map((l) => (new Date(l.accepted_at!).getTime() - new Date(l.created_at).getTime()) / 60000).filter((d) => d >= 0).sort((a, b) => a - b);
+  const avgDelay = delays.length ? delays.reduce((s, d) => s + d, 0) / delays.length : null;
+  const medDelay = delays.length ? delays[Math.floor(delays.length / 2)] : null;
+  const fastShare = delays.length ? Math.round((delays.filter((d) => d <= 30).length / delays.length) * 100) : null;
+  const waiting = links.filter((l) => l.status === "proposee");
   const kpis = [
+    ["Délai moyen de prise", avgDelay == null ? "—" : fmtDur(avgDelay), "#7C5CD9"],
     ["Linkers inscrits", String(linkers.length), "#0a1a3f"],
     ["Links en cours", String(links.filter((l) => !["livree", "annulee"].includes(l.status)).length), "#2a78d6"],
     ["Links livrés", String(links.filter((l) => l.status === "livree").length), "var(--good)"],
@@ -112,7 +122,7 @@ export default function LinksBenevolesAdminPage() {
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2.5 font-display text-[32px] leading-none font-black">Link citoyen <BetaBadge label="Bêta test" /></h1>
-          <p className="mt-1 text-[13.5px] text-[var(--slate)]">Petites collectes confiées à des bénévoles (Linkers) — {city?.name}.</p>
+          <p className="mt-1 text-[13.5px] text-[var(--slate)]">Petites collectes confiées à des citoyens (Linkers) — {city?.name}.</p>
         </div>
       </div>
 
@@ -120,7 +130,7 @@ export default function LinksBenevolesAdminPage() {
 
       {msg && <div className="mb-3 rounded-xl bg-[var(--critical-bg)] px-3.5 py-2.5 text-[12.5px] font-semibold text-[var(--critical)]">{msg}</div>}
 
-      <section className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <section className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-6">
         {kpis.map(([l, v, c]) => (
           <div key={l} className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]" style={{ borderTop: `4px solid ${c}` }}>
             <div className="text-[12px] font-semibold text-[var(--slate)]">{l}</div>
@@ -128,6 +138,11 @@ export default function LinksBenevolesAdminPage() {
           </div>
         ))}
       </section>
+
+      <p className="mb-4 text-[12px] text-[var(--slate)]">
+        Délai demande → un Linker se positionne : {delays.length ? <>médiane <b>{fmtDur(medDelay!)}</b> · <b>{fastShare} %</b> pris en moins de 30 min · sur {delays.length} Link{delays.length > 1 ? "s" : ""}</> : "pas encore de Link pris."}
+        {waiting.length > 0 && <> · <b>{waiting.length}</b> en attente (le plus ancien depuis {fmtDur(Math.max(...waiting.map((l) => (nowMs - new Date(l.created_at).getTime()) / 60000)))}).</>}
+      </p>
 
       {loading ? (
         <p className="text-[13px] text-[var(--slate)]">Chargement…</p>
@@ -181,7 +196,12 @@ export default function LinksBenevolesAdminPage() {
                           <CharSvg html={characterSVG(linker.character, { stage: stageOf(linker.level), size: 30 })} />
                         </span>
                       )}
-                      <span className="flex-none rounded-[40px] px-2 py-0.5 text-[10.5px] font-bold" style={{ background: st.bg, color: st.fg }}>{st.l}</span>
+                      <span className="flex flex-none flex-col items-end gap-0.5">
+                        <span className="rounded-[40px] px-2 py-0.5 text-[10.5px] font-bold" style={{ background: st.bg, color: st.fg }}>{st.l}</span>
+                        <span className="text-[10px] font-semibold text-[var(--slate)]">
+                          {l.accepted_at ? `pris en ${fmtDur((new Date(l.accepted_at).getTime() - new Date(l.created_at).getTime()) / 60000)}` : l.status === "proposee" ? `attend depuis ${fmtDur((nowMs - new Date(l.created_at).getTime()) / 60000)}` : ""}
+                        </span>
+                      </span>
                     </div>
                     {canAssign && l.status === "proposee" && (
                       <label className="flex flex-wrap items-center gap-1.5 self-start text-[11px] font-semibold text-[var(--slate)]">

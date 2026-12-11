@@ -187,7 +187,7 @@ export const NAV_ITEMS = [
   },
   {
     href: "/links-benevoles",
-    label: "Link citoyen",
+    label: "Links citoyens",
     icon: (
       <>
         <circle cx="8" cy="8" r="2.6" />
@@ -258,7 +258,7 @@ const PINNED = ["/documents-utiles", "/calendrier", "/todo"];
 // Groupes d'onglets, séparés par un trait discret : pilotage · opérations de terrain · réseau de partenaires · équipe
 const NAV_GROUPS: string[][] = [
   ["/dashboard", "/valeur-des-dons", "/mon-antenne"],
-  ["/planning", "/distributions", "/stock", "/flotte", "/links-benevoles"],
+  ["/planning", "/links-benevoles", "/distributions", "/stock", "/flotte"],
   ["/partenaires", "/associations", "/prospection", "/village-associatif", "/comptabilite"],
   ["/organigramme", "/remontees", "/profil"],
 ];

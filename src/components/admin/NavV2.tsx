@@ -20,9 +20,9 @@ import LinkeeLogo from "@/components/LinkeeLogo";
 // Nouveau menu (proposition A) : la barre du haut porte les raccourcis et les outils, le menu de gauche ne garde que le travail
 // (Planning, Distributions, Partenaires en grand, puis des groupes repliables).
 
-const PRIORITY = ["/planning", "/distributions", "/partenaires", "/associations"];
+const PRIORITY = ["/planning", "/links-benevoles", "/distributions", "/partenaires", "/associations"]; // Links citoyens juste sous Planning
 const GROUPS: { key: string; label: string; hrefs: string[] }[] = [
-  { key: "coll", label: "Collecte et logistique", hrefs: ["/stock", "/flotte", "/links-benevoles"] },
+  { key: "coll", label: "Collecte et logistique", hrefs: ["/stock", "/flotte"] },
   { key: "res", label: "Réseau", hrefs: ["/prospection", "/village-associatif", "/comptabilite"] },
   { key: "pil", label: "Pilotage", hrefs: ["/valeur-des-dons"] },
 ];
