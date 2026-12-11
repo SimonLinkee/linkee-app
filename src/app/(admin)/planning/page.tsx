@@ -850,6 +850,11 @@ export default function PlanningPage() {
   /* ---------- stops ---------- */
   async function insertStop(place: Place, kind: Kind, extra: { comment?: string; denree?: string; volume?: number | null }, insertAt?: number) {
     if (!cityId) return showToast("Aucune ville n'est associée à ton compte.");
+    // on ne passe jamais deux fois au même endroit le même jour : une dépose déjà prévue (par une sortie de stock, par exemple) est réutilisée
+    if (kind === "dropoff" && place.beneficiaryId && stops.some((x) => x.kind === "dropoff" && x.beneficiaryId === place.beneficiaryId && x.dbStatus !== "annule")) {
+      showToast(`${place.name} est déjà dans la tournée de ce jour : une seule dépose par lieu.`);
+      return false;
+    }
     const forIso = iso;
     const stopDuration = kind === "dechetterie" ? 60 : (place.duration ?? 10);
     const { data, error } = await supabase
@@ -871,8 +876,8 @@ export default function PlanningPage() {
       })
       .select("id")
       .single();
-    if (error || !data) return fail("Ajout impossible", error?.message ?? "erreur inconnue");
-    if (isoRef.current !== forIso) return; // l'arrêt est bien créé à sa date, mais on affiche un autre jour : ne pas le mélanger
+    if (error || !data) { fail("Ajout impossible", error?.message ?? "erreur inconnue"); return false; }
+    if (isoRef.current !== forIso) return true; // l'arrêt est bien créé à sa date, mais on affiche un autre jour : ne pas le mélanger
     const stop: Stop = {
       id: data.id as string, name: place.name, cat: place.cat, kind, duration: stopDuration, status: "planifie", dbStatus: "todo",
       comment: extra.comment || undefined, address: place.address, partnerId: place.partnerId, beneficiaryId: place.beneficiaryId,
@@ -887,11 +892,12 @@ export default function PlanningPage() {
       next.splice(insertAt ?? next.length, 0, stop);
       return next;
     });
+    return true;
   }
 
   function addPlaceToTour() {
     const place = places.find((p) => p.key === addPlaceKey);
-    if (place) insertStop(place, place.kind, {}).then(() => showToast(`${place.name} ajouté à la tournée.`));
+    if (place) insertStop(place, place.kind, {}).then((ok) => ok && showToast(`${place.name} ajouté à la tournée.`));
   }
 
   /** La pause déjeuner est une étape comme une autre : déplaçable par glisser-déposer, sans trajet propre —
@@ -988,7 +994,8 @@ export default function PlanningPage() {
       .order("sort_order");
     if (error) return fail("Copie impossible", error.message);
     if (!data || data.length === 0) return showToast(`Aucune tournée le ${fmtDayLabel(prev)} à recopier.`);
-    const rows = data.map((r, i) => ({ ...r, city_id: cityId, scheduled_date: iso, sort_order: i, status: "todo" }));
+    const present = new Set(stops.filter((x) => x.kind === "dropoff" && x.beneficiaryId && x.dbStatus !== "annule").map((x) => x.beneficiaryId));
+    const rows = data.filter((r) => !(r.kind === "dropoff" && r.beneficiary_id && present.has(r.beneficiary_id))).map((r, i) => ({ ...r, city_id: cityId, scheduled_date: iso, sort_order: i, status: "todo" }));
     const { error: e2 } = await supabase.from("collectes").insert(rows);
     if (e2) return fail("Copie impossible", e2.message);
     await loadDay();
