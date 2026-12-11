@@ -10,7 +10,8 @@ const inputCls = "w-full rounded-[10px] border-[1.5px] border-[var(--border)] bg
 /** "Valorisation RSE": reprend le barème par défaut du type de partenaire (modifiable/masquable par item, avec
  * retour à la valeur par défaut) et permet d'ajouter des sous-catégories propres à ce partenaire. Un prix
  * modifié ne s'applique qu'aux prochaines collectes — l'historique reste figé (valeur enregistrée sur chaque ligne). */
-export default function PartnerValuation({ partnerId, category, canSetMode = false }: { partnerId: string; category: string; canSetMode?: boolean }) {
+export default function PartnerValuation({ partnerId, category, canSetMode = false, partnerView = false }: { partnerId: string; category: string; canSetMode?: boolean; partnerView?: boolean }) {
+  const isBakery = /boulang/i.test(category);
   const supabase = useMemo(() => createClient(), []);
   const [subs, setSubs] = useState<SubCat[]>([]);
   const [baremes, setBaremes] = useState<Bareme[]>([]);
@@ -18,22 +19,24 @@ export default function PartnerValuation({ partnerId, category, canSetMode = fal
   const [adding, setAdding] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [mode, setMode] = useState<"grille" | "bl">("grille");
+  const [mode, setMode] = useState<"grille" | "bl">(/boulang/i.test(category) ? "grille" : "bl");
 
   async function setValuationMode(m: "grille" | "bl") {
+    if (isBakery && m !== "grille") return;
     const prev = mode;
     setMode(m);
-    const { error } = await supabase.from("partners").update({ valuation_mode: m }).eq("id", partnerId);
+    const { error } = await supabase.rpc("set_partner_valuation_mode", { p_partner: partnerId, p_mode: m });
     if (error) {
       setMode(prev);
-      return setMsg("Mode de valorisation non enregistré : " + error.message + " (la migration 113 est-elle passée ?)");
+      return setMsg("Mode de valorisation non enregistré : " + error.message + " (les migrations 113 et 114 sont-elles passées ?)");
     }
     flash();
   }
 
   async function load() {
     const pm = await supabase.from("partners").select("valuation_mode").eq("id", partnerId).maybeSingle();
-    if (pm.data && (pm.data as { valuation_mode?: string }).valuation_mode === "bl") setMode("bl");
+    if (isBakery) setMode("grille");
+    else if (pm.data) setMode((pm.data as { valuation_mode?: string }).valuation_mode === "grille" ? "grille" : "bl");
     const [s, b] = await Promise.all([
       supabase.from("partner_subcategories").select(SUBCAT_SELECT).eq("partner_id", partnerId).order("created_at"),
       supabase.from("category_baremes").select(BAREME_SELECT).eq("partner_category", category).order("created_at"),
@@ -118,22 +121,37 @@ export default function PartnerValuation({ partnerId, category, canSetMode = fal
   return (
     <div>
       {canSetMode && (
-        <div className="mb-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5">
-          <div className="mb-2 text-[12px] font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Valorisation RSE de ce partenaire</div>
-          <div className="flex flex-wrap gap-2">
+        <div className="mb-5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4">
+          <div className="mb-1 text-[14px] font-bold text-[var(--navy)]">{partnerView ? "Comment voulez-vous valoriser vos dons ?" : "Valorisation RSE de ce partenaire"}</div>
+          <p className="mb-3 text-[12.5px] leading-[1.5] text-[var(--slate)]">
+            La valeur de vos dons alimente votre bilan RSE (valeur des dons, défiscalisation, valeur sociale). Linkee n&apos;estime jamais cette valeur au kilo : elle vient soit d&apos;une grille de prix que vous fixez, soit des montants que vous déclarez. Deux façons de procéder :
+          </p>
+          <div className="flex flex-wrap gap-2.5">
             {([
-              ["grille", "Grille de référence", "Prix unitaires par type de produit × quantités collectées. Rien à saisir à chaque collecte."],
-              ["bl", "BL / Valeur", "La valeur vient des BL ou des Cerfa : déclarée par le partenaire, ou saisie par le logisticien / l'admin, collecte par collecte (ou via un document relié à plusieurs collectes)."],
-            ] as const).map(([k, label, hint]) => (
-              <button key={k} type="button" onClick={() => setValuationMode(k)} className={`min-w-[220px] flex-1 rounded-xl border-[1.5px] px-3.5 py-2.5 text-left ${mode === k ? "border-[var(--navy-deep)] bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[var(--border)] bg-[var(--card)] text-[var(--navy)]"}`}>
-                <span className="block text-[13px] font-bold">{mode === k ? "● " : "○ "}{label}</span>
-                <span className={`mt-0.5 block text-[11.5px] leading-[1.4] ${mode === k ? "opacity-85" : "text-[var(--slate)]"}`}>{hint}</span>
-              </button>
-            ))}
+              ["grille", "Grille de produits", "Vous donnez à peu près toujours les mêmes produits (baguettes, viennoiseries…).", "Vous fixez un prix par produit, une fois pour toutes. Chaque collecte est ensuite valorisée automatiquement : quantité collectée × prix. Il n'y a rien à déclarer."],
+              ["bl", "BL / Déclaration de don", "Vos dons varient, ou vous connaissez leur valeur par vos bons de livraison (BL) ou vos reçus.", "Pour chaque collecte, vous déclarez la valeur du don (dans l'onglet « Mon bilan RSE » ou depuis votre lien de déclaration) ou vous déposez le BL dans « Mes documents » : un même BL peut couvrir plusieurs collectes. Une collecte sans valeur déclarée n'est pas comptée dans le bilan."],
+            ] as const).map(([k, label, who, how]) => {
+              const locked = isBakery && k !== "grille";
+              return (
+                <button key={k} type="button" disabled={locked} onClick={() => setValuationMode(k)} className={`min-w-[250px] flex-1 rounded-xl border-[1.5px] px-3.5 py-3 text-left ${locked ? "cursor-not-allowed opacity-45" : ""} ${mode === k ? "border-[var(--navy-deep)] bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[var(--border)] bg-[var(--card)] text-[var(--navy)]"}`}>
+                  <span className="block text-[13.5px] font-bold">{mode === k ? "● " : "○ "}{label}</span>
+                  <span className={`mt-1 block text-[12px] font-semibold leading-[1.4] ${mode === k ? "opacity-90" : ""}`}>{who}</span>
+                  <span className={`mt-1 block text-[11.5px] leading-[1.45] ${mode === k ? "opacity-85" : "text-[var(--slate)]"}`}>{how}</span>
+                </button>
+              );
+            })}
           </div>
-          {mode === "bl" && <p className="mt-2 text-[11.5px] text-[var(--slate)]">En mode « BL / Valeur », la grille ci-dessous n&apos;est pas utilisée pour le bilan RSE : une collecte sans valeur saisie est comptée « sans valeur ».</p>}
+          {isBakery ? (
+            <p className="mt-2.5 text-[11.5px] font-semibold text-[var(--slate)]">🔒 Les boulangeries sont valorisées avec la grille de produits : ce mode est fixe.</p>
+          ) : mode === "bl" ? (
+            <p className="mt-2.5 text-[11.5px] text-[var(--slate)]">Mode actuel : BL / Déclaration de don. La grille de produits ci-dessous n&apos;est pas utilisée ; vous pouvez en changer à tout moment, vos collectes passées gardent leur valeur.</p>
+          ) : (
+            <p className="mt-2.5 text-[11.5px] text-[var(--slate)]">Mode actuel : grille de produits. Renseignez vos prix ci-dessous ; un produit sans prix n&apos;a aucune valeur, et vous pouvez toujours déclarer la valeur d&apos;une collecte à la main dans « Mon bilan RSE ».</p>
+          )}
         </div>
       )}
+      {canSetMode && mode === "bl" && <p className="mb-2 text-[12px] font-semibold text-[var(--slate)]">Grille de produits (non utilisée en mode BL / Déclaration de don) :</p>}
+      <div className={canSetMode && mode === "bl" ? "opacity-50" : ""}>
       <p className="mb-3 text-[12.5px] leading-[1.5] text-[var(--slate)]">
         Reprend la <strong className="text-[var(--navy)]">valeur des dons par défaut</strong> du type de partenaire ({category || "aucun type"}). Modifie un prix ou un poids moyen pour ce partenaire précis (il s&apos;affiche alors comme <strong className="text-[var(--navy)]">personnalisé</strong>, avec un retour possible à la valeur par défaut) ou ajoute une sous-catégorie propre à ce partenaire. Une modification ne s&apos;applique qu&apos;aux prochaines collectes : l&apos;historique garde sa valeur d&apos;origine. Un produit sans prix n&apos;a aucune valeur : rien n&apos;est estimé au kilo.
       </p>
@@ -242,6 +260,7 @@ export default function PartnerValuation({ partnerId, category, canSetMode = fal
             </div>
           );
         })}
+      </div>
       </div>
     </div>
   );

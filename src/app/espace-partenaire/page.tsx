@@ -15,6 +15,7 @@ import BetaBadge from "@/components/BetaBadge";
 import BetaNote from "@/components/BetaNote";
 import RemonteesLink, { RemonteeBadgePill } from "@/components/RemonteesLink";
 import PartnerValuation from "@/components/partner/PartnerValuation";
+import PartnerSansValeur from "@/components/partner/PartnerSansValeur";
 import PartnerLinks from "@/components/partner/PartnerLinks";
 import SupportQrCard from "@/components/partner/SupportQrCard";
 import DeclareDonButton from "@/components/partner/DeclareDonButton";
@@ -409,7 +410,7 @@ function EvoChart({ data }: { data: { l: string; v: number }[] }) {
 
 /* ---------------- page ---------------- */
 type Mode = "choice" | "desktop" | "mobile";
-type Tab = "activite" | "fiche" | "documents" | "valorisation" | "links" | "remontees";
+type Tab = "activite" | "fiche" | "documents" | "bilan" | "valorisation" | "links" | "remontees";
 
 export default function EspacePartenairePage() {
   const router = useRouter();
@@ -457,7 +458,7 @@ export default function EspacePartenairePage() {
 
   useEffect(() => {
     (async () => {
-      const { data: ps, error } = await supabase.from("partners").select("id,name,site_label,category,address,logo_url,photo_url,fiche,city_id,benevole_only").eq("active", true).is("deleted_at", null).order("name");
+      const { data: ps, error } = await supabase.from("partners").select("id,name,site_label,category,address,logo_url,photo_url,fiche,city_id,benevole_only,valuation_mode").eq("active", true).is("deleted_at", null).order("name");
       if (error) showToast("Chargement impossible : " + error.message);
       const partners = (ps ?? []) as PartnerRow[];
       setPartnerRows(partners);
@@ -465,7 +466,7 @@ export default function EspacePartenairePage() {
       if (partners.length) {
         const ids = partners.map((p) => p.id);
         const [col, rq, sb, lk] = await Promise.all([
-          supabase.from("collectes").select("id,scheduled_date,scheduled_time,kind,status,motif,source,partner_id,partners(name,category),collecte_items!collecte_id(denree,kg,subcategory_id,quantity,unit,value_snapshot)").in("partner_id", ids).order("scheduled_date").limit(5000),
+          supabase.from("collectes").select("id,scheduled_date,scheduled_time,kind,status,motif,source,partner_id,don_value,partners(name,category,valuation_mode),collecte_items!collecte_id(denree,kg,subcategory_id,quantity,unit,value_snapshot)").in("partner_id", ids).order("scheduled_date").limit(5000),
           supabase.from("exceptional_requests").select("id,partner_id,wished_date,wished_time,denree,volume_kg,comment,status").in("partner_id", ids).order("created_at"),
           supabase.from("partner_subcategories").select(SUBCAT_SELECT).in("partner_id", ids),
           supabase.from("links").select("partner_id,status,kg_estime,weight_actual,don_value,window_date").in("partner_id", ids),
@@ -837,13 +838,14 @@ export default function EspacePartenairePage() {
   const dashR = rse(dash.volume + dash.linksKg, dash.don + dash.linksDon);
   const kg = R.kg;
   const donValue = R.don;
-  // L'onglet « Valorisation RSE » (barème de prix par produit) n'est proposé qu'aux boulangeries
+  // Boulangeries : Cerfa annuel et grille de produits verrouillée (l'onglet Valorisation RSE est ouvert à tous : choix grille / BL pour les autres)
   const showValo = /boulang/i.test(partnerRows.find((p) => p.id === siteKey)?.category ?? "");
   const tabs: { k: Tab; l: string; icon: ReactNode }[] = [
     { k: "activite", l: "Mon activité", icon: CAL },
     { k: "fiche", l: "Ma fiche", icon: STORE },
     { k: "documents", l: "Mes documents", icon: DOC },
-    ...(showValo ? [{ k: "valorisation" as Tab, l: "Valorisation RSE", icon: GRID }] : []),
+    { k: "bilan", l: "Mon bilan RSE", icon: GRID },
+    { k: "valorisation", l: "Valorisation RSE", icon: GRID },
     { k: "remontees", l: "Remontées", icon: CHAT },
   ];
   const maxPct = Math.max(...dash.denrees.map((x) => x.pct), 1);
@@ -948,7 +950,7 @@ export default function EspacePartenairePage() {
                 <span className="h-px flex-1 bg-[var(--border)]" />
               </div>
               <p className="mb-3 text-[12px] text-[var(--slate)]">
-                Mise à jour à chaque collecte validée ({dash.periodLabel.toLowerCase()}).{dash.customShare > 0 ? ` ${dash.customShare} % du volume porte une valeur du don (vos prix unitaires ou la valeur déclarée).` : ` Aucune valeur n'est estimée au kilo.${showValo ? " Renseignez vos prix dans l'onglet « Valorisation » ou la valeur de vos dons." : ""}`}
+                Mise à jour à chaque collecte validée ({dash.periodLabel.toLowerCase()}).{dash.customShare > 0 ? ` ${dash.customShare} % du volume porte une valeur du don (vos prix unitaires ou la valeur déclarée).` : ` Aucune valeur n'est estimée au kilo. Déclarez la valeur de vos dons dans l'onglet « Mon bilan RSE ».`}
               </p>
               <div className="mb-4 grid grid-cols-2 gap-3.5 lg:grid-cols-3">
                 <Tile label="Valeur des dons" value={`${fmtNum(dashR.don)} €`} />
@@ -1072,10 +1074,53 @@ export default function EspacePartenairePage() {
             </div>
           )}
 
-          {tab === "valorisation" && showValo && (
+          {tab === "bilan" && (
             <div>
-              <PanelHead title="Valorisation RSE" sub="Vos sous-catégories de produits et leur valeur unitaire : elles servent à calculer la valeur de vos dons." />
-              {siteKey && <PartnerValuation key={siteKey} partnerId={siteKey} category={partnerRows.find((p) => p.id === siteKey)?.category ?? ""} />}
+              <PanelHead title="Mon bilan RSE" sub="Le récapitulatif de la valeur de vos dons, toujours calculé de la même façon, et les collectes à compléter." />
+              <Card title="Période" note="Choisissez la période du récapitulatif. Il suit votre mode de valorisation (onglet « Valorisation RSE »).">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {([["Ce mois", () => { const n = new Date(); return [isoOf(new Date(n.getFullYear(), n.getMonth(), 1)), isoOf(n)]; }], ["Cette année", () => { const n = new Date(); return [isoOf(new Date(n.getFullYear(), 0, 1)), isoOf(n)]; }], ["Tout", () => [siteRows[0]?.scheduled_date ?? isoOf(new Date(new Date().getFullYear(), 0, 1)), isoOf(new Date())]]] as const).map(([l, fn]) => (
+                    <button key={l} type="button" onClick={() => { const [a, b] = fn(); setFrom(a); setTo(b); }} className="rounded-[40px] border-[1.5px] border-[var(--border)] bg-[var(--card)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--navy)] hover:border-[var(--turquoise)]">{l}</button>
+                  ))}
+                  <label className="ml-1 text-xs text-[var(--slate)]">Du</label>
+                  <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="rounded-[10px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[12.5px]" />
+                  <label className="text-xs text-[var(--slate)]">au</label>
+                  <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="rounded-[10px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[12.5px]" />
+                </div>
+              </Card>
+              <div className="mt-4 mb-4 grid grid-cols-2 gap-3.5 lg:grid-cols-3">
+                <Tile label="Collectes réalisées" value={String(rseSum.ok)} sub={`${fmtNum(R.kg)} kg sauvés`} />
+                <Tile label="Valeur des dons" value={`${fmtNum(R.don)} €`} />
+                <Tile label="Défiscalisation (60 %)" value={`${fmtNum(R.defisc)} €`} />
+                <Tile label="Valeur sociale (×2)" value={`${fmtNum(R.social)} €`} />
+                <Tile label="Repas distribués" value={fmtNum(R.repas)} />
+                <Tile label="CO₂ évité" value={`${fmtNum(R.co2)} kg`} />
+              </div>
+              <Card
+                title={`Collectes réalisées sans valeur du don : ${rseSum.sansValeur}`}
+                note="Ces collectes ne sont pas comptées dans la valeur des dons ci-dessus. Déclarez la valeur sur la ligne (elle apparaît aussitôt dans votre bilan) et, si le poids n'est pas encore enregistré, indiquez-le aussi. Vous pouvez aussi déposer un BL dans « Mes documents »."
+              >
+                <PartnerSansValeur
+                  key={siteKey + from + to}
+                  rows={rseSum.sansValeurRows}
+                  onDone={(id, p) =>
+                    setColRows((rows) =>
+                      rows.map((r) => r.id !== id ? r : {
+                        ...r,
+                        ...(p.value != null ? { don_value: p.value } : {}),
+                        ...(p.kg != null ? { collecte_items: [...(r.collecte_items ?? []).filter((it) => Number(it.kg) > 0), { denree: p.denree ?? "Autres", kg: p.kg }] } : {}),
+                      }),
+                    )
+                  }
+                />
+              </Card>
+            </div>
+          )}
+
+          {tab === "valorisation" && (
+            <div>
+              <PanelHead title="Valorisation RSE" sub="Choisissez comment la valeur de vos dons est calculée pour votre bilan RSE." />
+              {siteKey && <PartnerValuation key={siteKey} partnerId={siteKey} category={partnerRows.find((p) => p.id === siteKey)?.category ?? ""} canSetMode partnerView />}
             </div>
           )}
 
