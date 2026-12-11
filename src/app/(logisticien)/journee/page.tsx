@@ -27,7 +27,7 @@ const RouteMap = dynamic(() => import("@/components/RouteMap"), {
 });
 
 type Kind = "partner" | "dropoff" | "stock" | "exceptionnel" | "pause" | "dechetterie" | "mission";
-type ResultItem = { denree?: string; name?: string; kg: number; from?: string; sourceId?: string; stockId?: string; colis?: number; subcategoryId?: string; quantity?: number; unit?: string; valueSnapshot?: number };
+type ResultItem = { denree?: string; name?: string; stockName?: string; kg: number; from?: string; sourceId?: string; stockId?: string; colis?: number; subcategoryId?: string; quantity?: number; unit?: string; valueSnapshot?: number };
 type StopResult = { items?: ResultItem[]; totalKg?: number; photos?: number; photoPaths?: string[]; motif?: string };
 type ChecklistItem = { id: string; label: string };
 // copie de la journée gardée sur le téléphone (mode hors ligne) : on peut rouvrir « Ma journée » sans réseau
@@ -362,6 +362,7 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
   const [stockCounts, setStockCounts] = useState<Record<string, number>>(() => Object.fromEntries((s.planned ?? []).map((p) => [p.id, p.colis])));
   const [dropChecked, setDropChecked] = useState<Set<string>>(new Set());
   const [dropQty, setDropQty] = useState<Record<string, string>>({}); // kg réellement déposés par ligne cochée (vide = tout ce qui reste)
+  const [dropName, setDropName] = useState<Record<string, string>>({}); // dépose au stock : nom précis du produit (texte libre, vide = nom de la denrée)
   const [motif, setMotif] = useState("");
   const [errCollecte, setErrCollecte] = useState("");
   const [errAnnule, setErrAnnule] = useState("");
@@ -401,7 +402,7 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
         const q = dropQty[key] === undefined || dropQty[key] === "" ? rem : parseFloat(dropQty[key].replace(",", "."));
         if (!(q > 0)) bad = `Indiquez combien de kg de « ${src.name ?? src.denree} » vous laissez ici.`;
         else if (q > rem + 0.001) bad = `Il ne reste que ${rem} kg de « ${src.name ?? src.denree} » dans le camion.`;
-        dropped.push({ denree: src.denree, name: src.name, kg: Math.round(Math.min(q, rem) * 100) / 100, from: stops[p].name, sourceId: stops[p].id });
+        dropped.push({ denree: src.denree, name: src.name, kg: Math.round(Math.min(q, rem) * 100) / 100, from: stops[p].name, sourceId: stops[p].id, ...(s.stockIn && dropName[key]?.trim() ? { stockName: dropName[key].trim() } : {}) });
       });
       if (dropped.length < 1) return setErrCollecte("Touchez au moins un produit à laisser ici.");
       if (bad) return setErrCollecte(bad);
@@ -641,6 +642,9 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
                             <span className="text-[13px] font-semibold text-[var(--slate)]">kg</span>
                             <button type="button" aria-label="5 kg de plus" onClick={() => setQ(1)} className="flex h-11 w-11 flex-none items-center justify-center rounded-full border-2 border-[var(--border)] text-[20px] font-bold text-[var(--navy)]">+</button>
                             <span className="w-full text-[11.5px] text-[var(--slate)]">Reste {rem} kg dans le camion — par tranches de 5 kg, pour ne laisser qu&apos;une partie.</span>
+                            {s.stockIn && (
+                              <input value={dropName[key] ?? ""} onChange={(e) => setDropName({ ...dropName, [key]: e.target.value })} placeholder={`Nom du produit en stock (ex. « Tomates cerises ») — sinon : ${it.name ?? it.denree}`} maxLength={80} className={`${fieldCls} w-full`} />
+                            )}
                           </div>
                         );
                       })}
@@ -1190,6 +1194,16 @@ export default function JourneePage() {
     setDayState("closed");
     setOpenIdx(null);
   }
+  /** Rouvrir une journée clôturée (clôture par erreur, arrêt à corriger…) : on retire simplement l'heure de fin. Il faut du réseau. */
+  async function reopenDay() {
+    if (!userId) return;
+    if (!navigator.onLine) return showToast("Il faut du réseau pour rouvrir la journée.");
+    const { error } = await supabase.from("day_sessions").update({ closed_at: null }).eq("logisticien_id", userId).eq("day", iso);
+    if (error) return showToast("Réouverture impossible : " + error.message);
+    setEndedAt(null);
+    setDayState(startedAt ? "running" : "idle");
+    showToast("Journée rouverte : tu peux de nouveau modifier tes arrêts.");
+  }
   async function uploadStopPhoto(stopId: string, file: File): Promise<string | null> {
     if (!cityId) {
       showToast("Compte sans ville : contacte l'administrateur.");
@@ -1337,7 +1351,7 @@ export default function JourneePage() {
       // dépose au stock : une ligne de stock par produit déposé + une entrée dans l'historique (migration 071)
       const add = await supabase.rpc("add_stock", {
         p_city: cityId,
-        p_items: result.items.map((it) => ({ name: it.name ?? it.denree ?? "Produit déposé", category: it.denree && STOCK_CATEGORIES.includes(it.denree) ? it.denree : null, kg: it.kg, provenance: it.from ?? "" })),
+        p_items: result.items.map((it) => ({ name: it.stockName ?? it.name ?? it.denree ?? "Produit déposé", category: it.denree && STOCK_CATEGORIES.includes(it.denree) ? it.denree : null, kg: it.kg, provenance: it.from ?? "" })),
         p_source: `Dépose du ${iso}`,
         p_day: iso,
       });
@@ -1613,6 +1627,7 @@ export default function JourneePage() {
               <CheckIcon className="mt-px h-[18px] w-[18px] flex-none" />
               <span>
                 Journée terminée. <span className="font-bold">Démarrée à {startedAt ?? "—"}</span> · <span className="font-bold">terminée à {endedAt ?? "—"}</span>. Bonne soirée !
+                <button type="button" onClick={reopenDay} className="mt-2.5 block rounded-[40px] border-2 border-[var(--good)] px-4 py-2 text-[13px] font-bold text-[var(--good)]">Rouvrir ma journée</button>
               </span>
             </div>
           )}

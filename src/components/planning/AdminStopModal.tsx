@@ -32,6 +32,7 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
   const [drops, setDrops] = useState<DropItem[]>([]);
   const [dropChecked, setDropChecked] = useState<Set<string>>(new Set());
   const [dropQty, setDropQty] = useState<Record<string, string>>({}); // kg déposés par ligne cochée (vide = tout ce qui reste)
+  const [dropName, setDropName] = useState<Record<string, string>>({}); // dépose au stock : nom précis du produit en texte libre (vide = nom de la denrée)
   const [usedElsewhere, setUsedElsewhere] = useState<Record<string, number>>({}); // kg déjà laissés ailleurs, par ligne collectée
   const [motif, setMotif] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -199,7 +200,7 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
           }
           const add = await supabase.rpc("add_stock", {
             p_city: cityId,
-            p_items: chosen.map((d, k) => ({ name: d.name ?? d.denree ?? "Produit déposé", category: d.denree && STOCK_CATEGORIES.includes(d.denree) ? d.denree : null, kg: items[k].kg, provenance: d.from })), // la quantité réellement déposée (dépose partielle)
+            p_items: chosen.map((d, k) => ({ name: dropName[d.key]?.trim() || d.name || d.denree || "Produit déposé", category: d.denree && STOCK_CATEGORIES.includes(d.denree) ? d.denree : null, kg: items[k].kg, provenance: d.from })), // la quantité réellement déposée (dépose partielle)
             p_source: `Dépose du ${date}`,
             p_day: date,
           });
@@ -329,6 +330,12 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
                         ))}
                       </select>
                       <span className="text-[12px] font-semibold text-[var(--slate)]">par tranches de 5 kg (reste {rem} kg)</span>
+                    </div>
+                  )}
+                  {on && stockIn && (
+                    <div className="mt-2 flex items-center gap-2 pl-6">
+                      <span className="flex-none text-[12px] font-semibold text-[var(--slate)]">Nom du produit en stock</span>
+                      <input value={dropName[d.key] ?? ""} onChange={(e) => setDropName((p) => ({ ...p, [d.key]: e.target.value }))} placeholder={`${d.name ?? d.denree ?? "Produit"} (précisez : « Tomates cerises », « Riz basmati 5 kg »…)`} maxLength={80} className={fieldCls} />
                     </div>
                   )}
                 </div>

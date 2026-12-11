@@ -2,6 +2,7 @@
 
 import { planStockOut } from "@/lib/stockOut";
 import { STOCK_CATEGORIES } from "@/lib/stats";
+import { CONTAINERS, DEFAULT_CONTAINER, containerName, isWeightMode } from "@/lib/stockContainers";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useCity } from "@/components/admin/CityContext";
@@ -18,21 +19,22 @@ type StockItem = {
   poids: number;
   ddm: string;
   dlc: string;
+  container: string;
 };
 type MoveItem = { id?: string; produit: string; colis: number; unites: number; kg: number };
 type HistoryEntry = { id: string; type: "sortie" | "entree"; date: string; time: string; destination: string; items: MoveItem[] };
 type OutLine = { uid: string; productId: string | null; colisCount: number };
-type DbStock = { id: string; name: string; category: string | null; provenance: string | null; grammage: number | string; colis: number; upc: number; kg: number | string; ddm: string | null; dlc: string | null };
+type DbStock = { id: string; name: string; category: string | null; provenance: string | null; grammage: number | string; colis: number; upc: number; kg: number | string; ddm: string | null; dlc: string | null; container: string | null };
 type Dest = { id: string | null; name: string };
 type DbMove = { id: string; type: "sortie" | "entree"; day: string; time: string | null; destination: string | null; items: MoveItem[] };
 
 const TODAY = new Date();
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const CATEGORIES = STOCK_CATEGORIES;
-const STOCK_COLS = "id,name,category,provenance,grammage,colis,upc,kg,ddm,dlc";
+const STOCK_COLS = "id,name,category,provenance,grammage,colis,upc,kg,ddm,dlc,container";
 const toItem = (r: DbStock): StockItem => ({
   id: r.id, produit: r.name, categorie: r.category ?? CATEGORIES[0], provenance: r.provenance ?? "", grammage: Number(r.grammage), colis: r.colis,
-  upc: r.upc, poids: Number(r.kg), ddm: r.ddm ?? "", dlc: r.dlc ?? "",
+  upc: r.upc, poids: Number(r.kg), ddm: r.ddm ?? "", dlc: r.dlc ?? "", container: r.container ?? DEFAULT_CONTAINER,
 });
 const toMove = (r: DbMove): HistoryEntry => ({ id: r.id, type: r.type, date: r.day, time: r.time ? r.time.slice(0, 5) : "", destination: r.destination ?? "", items: r.items ?? [] });
 
@@ -95,6 +97,8 @@ export default function StockPage() {
   const [inCategorie, setInCategorie] = useState(CATEGORIES[0]);
   const [inProvenance, setInProvenance] = useState("");
   const [inGrammage, setInGrammage] = useState("");
+  const [inContainer, setInContainer] = useState<string>(DEFAULT_CONTAINER);
+  const [inKgPer, setInKgPer] = useState(""); // contenant « au poids » : poids total d'un contenant (kg)
   const [inColis, setInColis] = useState("1");
   const [inUpc, setInUpc] = useState("1");
   const [inPoids, setInPoids] = useState("");
@@ -158,7 +162,7 @@ export default function StockPage() {
       .from("stock_items")
       .update({
         name: editDraft.produit, category: editDraft.categorie, provenance: editDraft.provenance || null, grammage: editDraft.grammage, colis: editDraft.colis,
-        upc: editDraft.upc, kg: editDraft.poids, ddm: editDraft.ddm || null, dlc: editDraft.dlc || null, updated_at: new Date().toISOString(),
+        upc: editDraft.upc, kg: editDraft.poids, ddm: editDraft.ddm || null, dlc: editDraft.dlc || null, container: editDraft.container, updated_at: new Date().toISOString(),
       })
       .eq("id", editDraft.id);
     if (error) return showToast("Modification impossible : " + error.message);
@@ -167,9 +171,19 @@ export default function StockPage() {
     setEditDraft(null);
   }
 
+  // Supprime une ligne du stock (erreur de saisie, produit disparu…). L'historique des mouvements reste tel quel.
+  async function deleteItem(it: StockItem) {
+    if (!window.confirm(`Supprimer « ${it.produit} » du stock ?\n\n${it.colis} ${containerName(it.container, it.colis)} · ${fmtNum(it.poids)} kg seront retirés. L'historique des mouvements n'est pas modifié. Cette action est définitive.`)) return;
+    const { error } = await supabase.from("stock_items").delete().eq("id", it.id);
+    if (error) return showToast("Suppression impossible : " + error.message);
+    setStock((prev) => prev.filter((x) => x.id !== it.id));
+    showToast(`« ${it.produit} » supprimé du stock.`);
+  }
+
   function computedInPoids() {
     if (inPoidsTouched) return inPoids;
     const colis = parseFloat(inColis) || 0;
+    if (isWeightMode(inContainer)) return String(Math.round(colis * (parseFloat(inKgPer.replace(",", ".")) || 0) * 100) / 100);
     const upc = parseFloat(inUpc) || 0;
     const gram = parseFloat(inGrammage) || 0;
     return String(Math.round((colis * upc * gram) / 10) / 100);
@@ -256,15 +270,18 @@ export default function StockPage() {
 
   async function validateIn() {
     if (!inProduit.trim()) return;
+    if (isWeightMode(inContainer) && !((parseFloat(inKgPer.replace(",", ".")) || 0) > 0)) return showToast(`Indiquez le poids total d'une ${containerName(inContainer, 1)} (en kg).`);
     if (!cityId) return showToast("Aucune ville n'est associée à ton compte.");
     const newItem = {
       city_id: cityId,
       name: inProduit.trim(),
       category: inCategorie,
       provenance: inProvenance.trim() || "Saisie manuelle",
-      grammage: parseFloat(inGrammage) || 0,
+      // contenant « au poids » : 1 unité = le contenant entier (voir lib/stockContainers.ts)
+      grammage: isWeightMode(inContainer) ? Math.round((parseFloat(inKgPer.replace(",", ".")) || 0) * 100000) / 100 : parseFloat(inGrammage) || 0,
       colis: parseInt(inColis, 10) || 0,
-      upc: parseInt(inUpc, 10) || 1,
+      upc: isWeightMode(inContainer) ? 1 : parseInt(inUpc, 10) || 1,
+      container: inContainer,
       kg: parseFloat(computedInPoids()) || 0,
       ddm: inDdm || null,
       dlc: inDlc || null,
@@ -280,6 +297,8 @@ export default function StockPage() {
     setInProduit("");
     setInProvenance("");
     setInGrammage("");
+    setInKgPer("");
+    setInContainer(DEFAULT_CONTAINER);
     setInColis("1");
     setInUpc("1");
     setInPoids("");
@@ -381,7 +400,7 @@ export default function StockPage() {
                     </option>
                   ))}
                 </select>
-                <span className="flex-none text-[11px] whitespace-nowrap text-[var(--slate)]">{it ? `${it.colis} colis dispo · ${it.upc} u/colis` : ""}</span>
+                <span className="flex-none text-[11px] whitespace-nowrap text-[var(--slate)]">{it ? (isWeightMode(it.container) ? `${it.colis} ${containerName(it.container, it.colis)} dispo · ${fmtNum(it.grammage / 1000)} kg pièce` : `${it.colis} colis dispo · ${it.upc} u/colis`) : ""}</span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -546,19 +565,42 @@ export default function StockPage() {
               <input value={inProvenance} onChange={(e) => setInProvenance(e.target.value)} placeholder="Ex : Carrefour Part-Dieu" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls}>Grammage (g / ml par unité)</label>
-              <input type="number" min={0} value={inGrammage} onChange={(e) => setInGrammage(e.target.value)} placeholder="Ex : 500" className={inputCls} />
+              <label className={labelCls}>Contenant</label>
+              <select value={inContainer} onChange={(e) => setInContainer(e.target.value)} className={inputCls}>
+                {CONTAINERS.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
             </div>
           </div>
-          <div className="mb-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className={labelCls}>Colis</label>
-              <input type="number" min={0} value={inColis} onChange={(e) => setInColis(e.target.value)} className={inputCls} />
-            </div>
-            <div>
-              <label className={labelCls}>Unités par colis</label>
-              <input type="number" min={1} value={inUpc} onChange={(e) => setInUpc(e.target.value)} className={inputCls} />
-            </div>
+          <div className={`mb-3.5 grid grid-cols-1 gap-3 ${isWeightMode(inContainer) ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
+            {isWeightMode(inContainer) ? (
+              <>
+                <div>
+                  <label className={labelCls}>Nombre de {containerName(inContainer)}</label>
+                  <input type="number" min={0} value={inColis} onChange={(e) => setInColis(e.target.value)} className={inputCls} />
+                </div>
+                <div>
+                  <label className={labelCls}>Poids total par {containerName(inContainer, 1)} (kg)</label>
+                  <input type="number" min={0} step={0.1} value={inKgPer} onChange={(e) => setInKgPer(e.target.value)} placeholder="Ex : 450" className={inputCls} />
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label className={labelCls}>Grammage (g / ml par unité)</label>
+                  <input type="number" min={0} value={inGrammage} onChange={(e) => setInGrammage(e.target.value)} placeholder="Ex : 500" className={inputCls} />
+                </div>
+                <div>
+                  <label className={labelCls}>Colis</label>
+                  <input type="number" min={0} value={inColis} onChange={(e) => setInColis(e.target.value)} className={inputCls} />
+                </div>
+                <div>
+                  <label className={labelCls}>Unités par colis</label>
+                  <input type="number" min={1} value={inUpc} onChange={(e) => setInUpc(e.target.value)} className={inputCls} />
+                </div>
+              </>
+            )}
             <div>
               <label className={labelCls}>Poids total (kg)</label>
               <input
@@ -669,10 +711,10 @@ export default function StockPage() {
       </div>
 
       <div className="overflow-x-auto rounded-[18px] border border-[var(--border)] bg-[var(--card)] shadow-[var(--shadow)]">
-        <table className="w-full min-w-[980px] border-collapse text-[12.5px]">
+        <table className="w-full min-w-[1060px] border-collapse text-[12.5px]">
           <thead>
             <tr>
-              {["Produit", "Catégorie", "Provenance", "Grammage", "Colis", "U./colis", "Unités", "Poids (kg)", "DDM", "DLC", ""].map((h) => (
+              {["Produit", "Catégorie", "Provenance", "Contenant", "Grammage", "Colis", "U./colis", "Unités", "Poids (kg)", "DDM", "DLC", ""].map((h) => (
                 <th key={h} className="border-b border-[var(--border)] px-2.5 py-3 text-left text-[10px] font-bold tracking-[0.03em] text-[var(--muted)] uppercase whitespace-nowrap">
                   {h}
                 </th>
@@ -704,13 +746,38 @@ export default function StockPage() {
                       <input value={editDraft.provenance} onChange={(e) => setEditDraft({ ...editDraft, provenance: e.target.value })} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
                     </td>
                     <td className="border-b border-[var(--border)] p-1.5">
-                      <input type="number" value={editDraft.grammage} onChange={(e) => setEditDraft({ ...editDraft, grammage: +e.target.value || 0 })} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
+                      <select
+                        value={editDraft.container}
+                        onChange={(e) => {
+                          const c = e.target.value;
+                          // passage en « poids par contenant » : on garde le poids total actuel en le répartissant sur les contenants
+                          if (isWeightMode(c) && !isWeightMode(editDraft.container)) {
+                            setEditDraft({ ...editDraft, container: c, upc: 1, grammage: editDraft.colis > 0 ? Math.round((editDraft.poids / editDraft.colis) * 1000 * 100) / 100 : 0 });
+                          } else setEditDraft({ ...editDraft, container: c });
+                        }}
+                        className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]"
+                      >
+                        {CONTAINERS.map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
                     </td>
                     <td className="border-b border-[var(--border)] p-1.5">
-                      <input type="number" value={editDraft.colis} onChange={(e) => setEditDraft({ ...editDraft, colis: +e.target.value || 0 })} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
+                      {isWeightMode(editDraft.container) ? (
+                        <input type="number" step={0.1} title={`Poids total par ${containerName(editDraft.container, 1)} (kg)`} value={Math.round(editDraft.grammage) / 1000} onChange={(e) => { const kg = parseFloat(e.target.value) || 0; setEditDraft({ ...editDraft, grammage: Math.round(kg * 100000) / 100, poids: Math.round(editDraft.colis * kg * 100) / 100 }); }} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
+                      ) : (
+                        <input type="number" value={editDraft.grammage} onChange={(e) => setEditDraft({ ...editDraft, grammage: +e.target.value || 0 })} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
+                      )}
                     </td>
                     <td className="border-b border-[var(--border)] p-1.5">
-                      <input type="number" value={editDraft.upc} onChange={(e) => setEditDraft({ ...editDraft, upc: +e.target.value || 0 })} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
+                      <input type="number" value={editDraft.colis} onChange={(e) => { const c = +e.target.value || 0; setEditDraft({ ...editDraft, colis: c, ...(isWeightMode(editDraft.container) ? { poids: Math.round(c * editDraft.grammage) / 1000 } : {}) }); }} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
+                    </td>
+                    <td className="border-b border-[var(--border)] p-1.5">
+                      {isWeightMode(editDraft.container) ? (
+                        <span className="px-1.5 text-[var(--muted)]">—</span>
+                      ) : (
+                        <input type="number" value={editDraft.upc} onChange={(e) => setEditDraft({ ...editDraft, upc: +e.target.value || 0 })} className="w-full rounded-md border-[1.5px] border-[var(--turquoise)] bg-[var(--input-bg)] px-1.5 py-1 text-xs text-[var(--navy)]" />
+                      )}
                     </td>
                     <td className="border-b border-[var(--border)] px-2.5 py-2 text-right tabular-nums">{fmtNum(editDraft.colis * editDraft.upc)}</td>
                     <td className="border-b border-[var(--border)] p-1.5">
@@ -764,9 +831,12 @@ export default function StockPage() {
                     <span className="rounded-[40px] bg-[var(--track)] px-2 py-[3px] text-[10.5px] font-semibold whitespace-nowrap text-[var(--slate)]">{it.categorie}</span>
                   </td>
                   <td className="border-b border-[var(--border)] px-2.5 py-2 text-[var(--navy)]">{it.provenance || "—"}</td>
-                  <td className="border-b border-[var(--border)] px-2.5 py-2 text-right text-[var(--navy)] tabular-nums">{it.grammage} g</td>
+                  <td className="border-b border-[var(--border)] px-2.5 py-2">
+                    <span className="rounded-[40px] bg-[var(--track)] px-2 py-[3px] text-[10.5px] font-semibold whitespace-nowrap text-[var(--slate)]">{it.container}</span>
+                  </td>
+                  <td className="border-b border-[var(--border)] px-2.5 py-2 text-right text-[var(--navy)] tabular-nums">{isWeightMode(it.container) ? `${fmtNum(it.grammage / 1000)} kg / ${containerName(it.container, 1)}` : `${it.grammage} g`}</td>
                   <td className="border-b border-[var(--border)] px-2.5 py-2 text-right text-[var(--navy)] tabular-nums">{it.colis}</td>
-                  <td className="border-b border-[var(--border)] px-2.5 py-2 text-right text-[var(--navy)] tabular-nums">{it.upc}</td>
+                  <td className="border-b border-[var(--border)] px-2.5 py-2 text-right text-[var(--navy)] tabular-nums">{isWeightMode(it.container) ? "—" : it.upc}</td>
                   <td className="border-b border-[var(--border)] px-2.5 py-2 text-right text-[var(--navy)] tabular-nums">{fmtNum(unites)}</td>
                   <td className="border-b border-[var(--border)] px-2.5 py-2 text-right text-[var(--navy)] tabular-nums">{fmtNum(it.poids)}</td>
                   <td className="border-b border-[var(--border)] px-2.5 py-2 text-[var(--navy)]">{fmtDate(it.ddm)}</td>
@@ -780,6 +850,7 @@ export default function StockPage() {
                     )}
                   </td>
                   <td className="border-b border-[var(--border)] px-2.5 py-2">
+                    <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={() => startEdit(it)}
@@ -790,6 +861,20 @@ export default function StockPage() {
                         <path d="M4 20 L4.8 16.5 L16 5.3 C 16.8 4.5, 18 4.5, 18.8 5.3 L18.7 5.2 C 19.5 6, 19.5 7.2, 18.7 8 L7.5 19.2 Z M14 7 L17 10" />
                       </svg>
                     </button>
+                    {canAdminCity(role) && (
+                      <button
+                        type="button"
+                        onClick={() => deleteItem(it)}
+                        title="Supprimer cette ligne du stock"
+                        aria-label={`Supprimer ${it.produit}`}
+                        className="flex h-[26px] w-[26px] items-center justify-center rounded-full border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] text-[var(--slate)] hover:border-[var(--critical)] hover:text-[var(--critical)]"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3">
+                          <path d="M4 7 H20 M10 11 V17 M14 11 V17 M6 7 L7 20 H17 L18 7 M9 7 V4 H15 V7" />
+                        </svg>
+                      </button>
+                    )}
+                    </div>
                   </td>
                 </tr>
               );
