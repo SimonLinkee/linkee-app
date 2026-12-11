@@ -13,6 +13,7 @@ import dynamic from "next/dynamic";
 import type { MapPoint } from "@/components/RouteMap";
 import { formatCreneaux, slotsForDate, type Creneaux } from "@/lib/creneaux";
 import { canAdminCity } from "@/lib/roles";
+import DayLinks from "@/components/planning/DayLinks";
 
 const RouteMap = dynamic(() => import("@/components/RouteMap"), {
   ssr: false,
@@ -1750,6 +1751,8 @@ export default function PlanningPage() {
                 </div>
               </div>
             )}
+
+            {cityId && <DayLinks cityId={cityId} day={iso} canAssign={!ro} />}
 
             {!ro && (
             <div className="mt-1 flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-3">
