@@ -786,6 +786,19 @@ export default function PlanningPage() {
     showToast(r.already ? `Le planning de ${label} avait déjà été généré.` : r.stops_created ? `${r.stops_created} arrêts créés pour ${label} — ouvre chaque journée pour vérifier l'ordre et les heures.` : `Aucun arrêt à créer pour ${label} (fiches sans créneau, ou arrêts déjà présents).`);
   }
 
+  async function completeMonth() {
+    if (!cityId) return;
+    setGenerating(true);
+    const { data, error } = await supabase.rpc("complete_planning_month", { p_city: cityId, p_month: monthIso });
+    setGenerating(false);
+    if (error) return fail("Complément impossible", error.message + (error.message.includes("complete_planning_month") ? " (la migration 107 est-elle passée ?)" : ""));
+    const n = (data as { stops_created?: number }).stops_created ?? 0;
+    await loadMonthGen();
+    await loadDay();
+    loadWeek();
+    showToast(n ? `${n} arrêt${n > 1 ? "s" : ""} manquant${n > 1 ? "s" : ""} ajouté${n > 1 ? "s" : ""} au planning.` : "Rien à ajouter : tous les arrêts réguliers sont déjà au planning.");
+  }
+
   /* ---------- write back order / times after user edits ---------- */
   useEffect(() => {
     if (!dirty.current || !cityId || loadingDay || stops.length === 0 || stopsIso !== iso) return;
@@ -1103,6 +1116,11 @@ export default function PlanningPage() {
               {!monthGen && (
                 <button type="button" disabled={generating} onClick={generateMonth} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[13px] font-bold text-[var(--panel-fg)] disabled:opacity-50">
                   {generating ? "Génération…" : "Générer le planning du mois"}
+                </button>
+              )}
+              {monthGen && (
+                <button type="button" disabled={generating} onClick={completeMonth} title="Ajoute les arrêts réguliers manquants (partenaire ajouté ou créneaux modifiés après la génération), sans recréer ceux qui existent" className="rounded-[40px] border-[1.5px] border-[var(--navy)] px-4 py-2 font-display text-[13px] font-bold text-[var(--navy)] disabled:opacity-50">
+                  {generating ? "Ajout…" : "Compléter le planning du mois"}
                 </button>
               )}
             </div>
