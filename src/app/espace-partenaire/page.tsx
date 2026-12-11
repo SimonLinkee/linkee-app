@@ -270,7 +270,7 @@ function CollectRow({ date, time, note, badge, badgeCls, req, onCancel }: { date
 }
 
 /** Affiché aux partenaires "Éligible collecte bénévole" : plus de collecte exceptionnelle classique, mais un
- * contact direct vers le Responsable d'antenne pour tout ce qui ne passe pas par les Links Bénévoles. */
+ * contact direct vers le Responsable d'antenne pour tout ce qui ne passe pas par la collecte rapide. */
 function AntenneContactNote({ cityId }: { cityId: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [contact, setContact] = useState<{ full_name: string | null; phone: string | null } | null | undefined>(undefined);
@@ -282,7 +282,7 @@ function AntenneContactNote({ cityId }: { cityId: string }) {
     <div className="mt-3.5 rounded-[14px] border-[1.5px] border-dashed border-[#eb6834] bg-[rgba(235,104,52,.06)] px-4 py-3">
       <p className="text-[12.5px] font-bold text-[var(--navy)]">Vous ne pouvez plus faire de collecte exceptionnelle classique</p>
       <p className="mt-1 text-[11.5px] leading-[1.5] text-[var(--slate)]">
-        Utilisez l&apos;onglet <strong>Links Bénévoles</strong> ci-dessous pour une collecte rapide, ou le bouton au-dessus pour planifier une collecte pro.
+        Utilisez le bloc <strong>Collecte rapide</strong> ci-dessous pour une collecte rapide, ou le bouton au-dessus pour planifier une collecte pro.
         {contact === undefined ? "" : contact?.phone ? (
           <> Besoin d&apos;autre chose ? Appelez {contact.full_name || "votre Responsable d'antenne"} au <a href={`tel:${contact.phone}`} className="font-bold text-[#eb6834]">{contact.phone}</a>.</>
         ) : (
@@ -798,7 +798,7 @@ export default function EspacePartenairePage() {
               <Tile label="Volume" value={`${fmtNum(dashM.volume)} kg`} />
               <Tile label="Collectes" value={String(dashM.collectes)} />
               <Tile label="Réussite" value={`${okRate} %`} />
-              <Tile label={<>Links Bénévoles <BetaBadge /></>} value={String(dashM.linksCount)} />
+              <Tile label="Collectes rapides" value={String(dashM.linksCount)} />
               <Tile label="kg sauvés" value={`${fmtNum(dashM.linksKg)} kg`} />
             </div>
           </Card>
@@ -809,10 +809,11 @@ export default function EspacePartenairePage() {
             {site.benevoleOnly && <AntenneContactNote cityId={site.cityId} />}
           </Card>
 
-          <Card title={<>Links Bénévoles <BetaBadge label="Bêta test" /></>} icon={LINKS_ICON} note="Petit volume à faire partir vite ? En complément du logisticien, un bénévole peut le collecter — jusqu'à 80 kg.">
-            <BetaNote className="mb-3" />
-            {siteKey && <PartnerLinks key={siteKey} partnerId={siteKey} />}
-          </Card>
+          {site.benevoleOnly && (
+            <Card title="Collecte rapide" icon={LINKS_ICON} note="Un petit volume à faire partir vite ? Demande une collecte : tu choisis le jour et l'heure, on s'occupe du reste.">
+              {siteKey && <PartnerLinks key={siteKey} partnerId={siteKey} />}
+            </Card>
+          )}
 
           <Card title="Historique des collectes" icon={CLOCK} note="Quantités collectées lors de vos dernières collectes.">
             {site.history.length ? site.history.map((h, i) => (
@@ -874,7 +875,6 @@ export default function EspacePartenairePage() {
             >
               <Icon>{t.icon}</Icon>
               {t.l}
-              {t.k === "links" && <BetaBadge />}
               {t.k === "remontees" && <RemonteeBadgePill />}
             </button>
           ))}
@@ -926,8 +926,8 @@ export default function EspacePartenairePage() {
                 <Tile label="Volume collecté" value={`${fmtNum(dash.volume)} kg`} sub={dash.periodLabel} />
                 <Tile label="Collectes" value={String(dash.collectes)} sub={`${dash.ok} réalisées · ${dash.annulees} annulées`} />
                 <Tile label="Taux de réussite" value={`${dash.collectes ? Math.round((dash.ok / dash.collectes) * 100) : 0} %`} sub="sur la période" />
-                <Tile label={<>Links Bénévoles <BetaBadge /></>} value={String(dash.linksCount)} sub="demandes envoyées" />
-                <Tile label="kg sauvés (Links)" value={`${fmtNum(dash.linksKg)} kg`} sub="livrés par les Linkers" />
+                <Tile label="Collectes rapides" value={String(dash.linksCount)} sub="demandes envoyées" />
+                <Tile label="kg sauvés (Links)" value={`${fmtNum(dash.linksKg)} kg`} sub="livrés aux associations" />
               </div>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.3fr_1fr]">
                 <Card title="Évolution du volume collecté" note="Volume collecté par période"><EvoChart data={dash.evo} /></Card>
@@ -1081,8 +1081,7 @@ export default function EspacePartenairePage() {
 
           {tab === "links" && (
             <div>
-              <PanelHead title={<>Links Bénévoles <BetaBadge label="Bêta test" /></>} sub="Un petit volume à faire partir vite ? Demande un bénévole, en complément de la tournée du logisticien." />
-              <BetaNote className="mb-4" />
+              <PanelHead title="Collecte rapide" sub="Un petit volume à faire partir vite ? Demande une collecte : tu choisis le jour et l'heure." />
               {siteKey && <PartnerLinks key={siteKey} partnerId={siteKey} />}
             </div>
           )}

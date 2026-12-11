@@ -15,7 +15,7 @@ const ORANGE = "#eb6834";
 type LinkerRow = { id: string; character: CharKey; level: number; mode: Mode; transport: "pied" | "velo"; radius_km: number; cold_ok: boolean; kg_saved: number; links_done: number; chosen: Record<number, StyleKey>; equipped: Record<number, number | "none">; profiles: { full_name: string | null; email: string | null; phone: string | null } | { full_name: string | null; email: string | null; phone: string | null }[] | null };
 type LinkedProfile = { full_name: string | null; phone: string | null };
 type LinkRow = { id: string; created_at: string; accepted_at: string | null; status: string; mode_required: string | null; linker_id: string | null; kg_estime: number; weight_actual: number | null; don_value: number | null; is_fresh: boolean; denree: string | null; window_date: string; window_from: string; window_to: string; is_demo: boolean; partners: { name: string } | { name: string }[] | null; beneficiaries: { name: string } | { name: string }[] | null; linkers: { character: CharKey; level: number; profiles: LinkedProfile | LinkedProfile[] | null } | { character: CharKey; level: number; profiles: LinkedProfile | LinkedProfile[] | null }[] | null };
-type Partner = { id: string; name: string; address: string | null; allow_backpack: boolean; allow_car: boolean };
+type Partner = { id: string; name: string; address: string | null; benevole_only: boolean };
 
 const STATUS_UI: Record<string, { l: string; bg: string; fg: string }> = {
   proposee: { l: "Proposée", bg: "var(--track)", fg: "var(--slate)" },
@@ -56,7 +56,7 @@ export default function LinksBenevolesAdminPage() {
     const [lk, lnk, pt] = await Promise.all([
       supabase.from("linkers").select("id,character,level,mode,transport,radius_km,cold_ok,kg_saved,links_done,chosen,equipped,profiles(full_name,email,phone)").eq("city_id", cityId).order("level", { ascending: false }),
       supabase.from("links").select("id,created_at,accepted_at,status,mode_required,linker_id,kg_estime,weight_actual,don_value,is_fresh,denree,window_date,window_from,window_to,is_demo,partners(name),beneficiaries(name),linkers(character,level,profiles(full_name,phone))").eq("city_id", cityId).order("created_at", { ascending: false }).limit(100),
-      supabase.from("partners").select("id,name,address,allow_backpack,allow_car").eq("city_id", cityId).eq("active", true).is("deleted_at", null).order("name"),
+      supabase.from("partners").select("id,name,address,benevole_only").eq("city_id", cityId).eq("active", true).is("deleted_at", null).order("name"),
     ]);
     if (lk.error) setMsg(lk.error.message + " (les migrations 019, 020 et 021 sont-elles passées ?)");
     setLinkers((lk.data ?? []) as unknown as LinkerRow[]);
@@ -69,10 +69,11 @@ export default function LinksBenevolesAdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cityId]);
 
-  async function toggleEligible(p: Partner, field: "allow_backpack" | "allow_car") {
-    const next = !p[field];
-    setPartners((prev) => prev.map((x) => (x.id === p.id ? { ...x, [field]: next } : x)));
-    const { error } = await supabase.from("partners").update({ [field]: next }).eq("id", p.id);
+  // Mode de collecte d'un partenaire : citoyen (Links) ou camion — la même case que dans sa fiche (migration 105)
+  async function toggleCitizen(p: Partner) {
+    const next = !p.benevole_only;
+    setPartners((prev) => prev.map((x) => (x.id === p.id ? { ...x, benevole_only: next } : x)));
+    const { error } = await supabase.from("partners").update({ benevole_only: next, allow_backpack: next }).eq("id", p.id);
     if (error) setMsg(error.message);
   }
 
@@ -251,16 +252,17 @@ export default function LinksBenevolesAdminPage() {
       )}
 
       <section className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
-        <h3 className="text-[14.5px] font-semibold text-[var(--navy)]">Éligibilité des partenaires</h3>
+        <h3 className="text-[14.5px] font-semibold text-[var(--navy)]">Mode de collecte des partenaires</h3>
         <p className="mb-3 text-[11.5px] text-[var(--slate)]">
-          Ces pictos s&apos;affichent à côté du nom du partenaire dans toute l&apos;appli.{!isSuperadmin && " Seul le Superadmin peut les modifier."}
+          Camion (tournée du logisticien) ou citoyen (Links, à pied ou à vélo). Le partenaire ne voit pas la différence.{!isSuperadmin && " Seul le Superadmin peut la modifier ici (le Responsable d'antenne le fait dans la fiche du partenaire)."}
         </p>
         <div className="flex flex-col gap-1.5">
           {partners.map((p) => (
             <div key={p.id} className="flex items-center justify-between gap-3 border-b border-[var(--border)] py-2 last:border-none">
               <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--navy)]">{p.name}</span>
-              <button type="button" disabled={!isSuperadmin} onClick={() => toggleEligible(p, "allow_backpack")} className="rounded-[40px] border-[1.5px] px-3 py-1 text-[12px] font-bold disabled:opacity-70" style={{ borderColor: p.allow_backpack ? "var(--good)" : "var(--border)", background: p.allow_backpack ? "var(--good-bg)" : "transparent", color: p.allow_backpack ? "var(--good)" : "var(--slate)" }}>🎒 Sac à dos</button>
-              <button type="button" disabled={!isSuperadmin} onClick={() => toggleEligible(p, "allow_car")} className="rounded-[40px] border-[1.5px] px-3 py-1 text-[12px] font-bold disabled:opacity-70" style={{ borderColor: p.allow_car ? "var(--good)" : "var(--border)", background: p.allow_car ? "var(--good-bg)" : "transparent", color: p.allow_car ? "var(--good)" : "var(--slate)" }}>🚗 Voiture</button>
+              <button type="button" disabled={!isSuperadmin} onClick={() => toggleCitizen(p)} className="rounded-[40px] border-[1.5px] px-3 py-1 text-[12px] font-bold disabled:opacity-70" style={{ borderColor: p.benevole_only ? "#eb6834" : "var(--border)", background: p.benevole_only ? "rgba(235,104,52,.1)" : "transparent", color: p.benevole_only ? "#eb6834" : "var(--slate)" }}>
+                {p.benevole_only ? "🚶 Citoyen" : "🚚 Camion"}
+              </button>
             </div>
           ))}
           {partners.length === 0 && <p className="text-[13px] text-[var(--slate)]">Aucun partenaire actif dans cette ville.</p>}

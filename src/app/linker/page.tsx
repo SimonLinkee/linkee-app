@@ -86,7 +86,7 @@ export default function LinkerIntroPage() {
             </Link>
           ) : (
             <Link href="/linker/inscription" className="flex min-h-[54px] items-center justify-center rounded-[40px] bg-[var(--navy-deep)] px-4 font-display text-[17px] font-bold text-[var(--panel-fg)] shadow-[var(--shadow)]">
-              Devenir Linker bénévole
+              Devenir Linker citoyen
             </Link>
           )}
           <Link href="/login" className="flex min-h-[44px] items-center justify-center rounded-[40px] border-[1.5px] border-[var(--border)] px-4 font-display text-[14px] font-bold text-[var(--navy)]">

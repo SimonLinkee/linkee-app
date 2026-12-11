@@ -256,7 +256,7 @@ export default function DashboardPage() {
     };
   }, [supabase, activeBeneficiaryId, fromKey, toKey]);
 
-  // indicateurs Links Bénévoles : filtrables par partenaire et par ville (vide = toutes villes)
+  // indicateurs Links citoyens : filtrables par partenaire et par ville (vide = toutes villes)
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -505,7 +505,7 @@ export default function DashboardPage() {
               <span className="text-[12.5px] text-[var(--slate)]">réalisées sur la période</span>
             </div>
             <div className="flex flex-col gap-2 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-[var(--shadow)]" style={{ borderTop: "4px solid #eb6834" }}>
-              <span className="text-xs font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Links Bénévoles <BetaBadge /></span>
+              <span className="text-xs font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Links citoyens <BetaBadge /></span>
               <span className="font-display text-[30px] leading-none font-black text-[var(--navy)] tabular-nums">{linkKpi.count}</span>
               <span className="text-[12.5px] text-[var(--slate)]">demandes vers ce lieu</span>
             </div>
@@ -578,7 +578,7 @@ export default function DashboardPage() {
           </div>
           )}
           <div className="flex flex-col gap-2 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-[var(--shadow)]" style={{ borderTop: "4px solid #eb6834" }}>
-            <span className="text-xs font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Links Bénévoles <BetaBadge /></span>
+            <span className="text-xs font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Links citoyens <BetaBadge /></span>
             <span className="font-display text-[30px] leading-none font-black text-[var(--navy)] tabular-nums">{linkKpi.count}</span>
             <span className="text-[12.5px] text-[var(--slate)]">{isAll ? "toutes villes" : city?.name ?? ""}{activePartnerId ? " · ce partenaire" : ""}</span>
           </div>
@@ -679,7 +679,7 @@ export default function DashboardPage() {
           <span className="h-px flex-1 bg-[var(--border)]" />
         </div>
         <p className="-mt-2 mb-4 text-[12.5px] text-[var(--slate)]">
-          Recalculé en direct à partir des collectes validées et des Links Bénévoles livrés sur la période.
+          Recalculé en direct à partir des collectes validées et des Links citoyens livrés sur la période.
           {c.volume > 0 && c.customShare > 0 ? ` ${c.customShare} % du volume est valorisé au prix propre du partenaire, le reste à ${DEFAULT_EUR_PER_KG} €/kg.` : ` Valeur des dons calculée à ${DEFAULT_EUR_PER_KG} €/kg par défaut (sauf valeur renseignée manuellement pour un Link).`}
         </p>
         <section className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">

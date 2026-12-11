@@ -21,6 +21,7 @@ import BetaBadge from "@/components/BetaBadge";
 import SirenField from "@/components/partner/SirenField";
 import type { SirenInfo } from "@/lib/siren";
 import { formatCreneaux, type Creneaux, type Slot as CreneauSlot } from "@/lib/creneaux";
+import CitizenSettings from "@/components/admin/CitizenSettings";
 import { CERFA_FREQUENCIES, cerfaAutoSendOf, cerfaRecipients, cerfaTargets, isBakery, type CerfaFrequency } from "@/lib/cerfa";
 
 type FicheTab = "fiche" | "documents" | "valorisation" | "collectes";
@@ -201,7 +202,10 @@ function entityToRow(e: Entity) {
   void id;
   void logoUrl; // stored in its own column
   const row: Record<string, unknown> = { name, category: cat, address, active, fiche };
-  if (kind === "partner") row.benevole_only = !!(rest as { benevoleOnly?: boolean }).benevoleOnly;
+  if (kind === "partner") {
+    row.benevole_only = !!(rest as { benevoleOnly?: boolean }).benevoleOnly; // partenaire « citoyen » (Links) ; sinon « camion »
+    row.allow_backpack = row.benevole_only; // le picto 🎒 suit le mode de collecte (migration 105)
+  }
   return row;
 }
 
@@ -733,7 +737,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
           ...(readOnly ? [] : [{ key: "val", bg: "#e4f4e1", summary: "Prix par produit, valeur des dons" }]),
           { key: "docs", bg: "#e3f5f9", summary: "Porte-documents partagé" },
           { key: "hist", bg: "#fdf1d6", summary: "Collectes passées, poids, valeurs" },
-          { key: "options", bg: "#f1ebe0", summary: [pc.aussiDepose ? "lieu de dépose" : "", pc.benevoleOnly ? "collecte bénévole" : ""].filter(Boolean).join(" · ") || "Dépose, collecte bénévole, cadre partenaire" },
+          { key: "options", bg: "#f1ebe0", summary: [pc.aussiDepose ? "lieu de dépose" : "", pc.benevoleOnly ? "collecte citoyenne" : ""].filter(Boolean).join(" · ") || "Dépose, mode de collecte, cadre partenaire" },
         ] as Omit<Bubble, "icon" | "title">[]).map((b) => ({ ...b, ...BUBBLE_META[b.key] }))
       : [];
     const factsAsso = bc
@@ -886,8 +890,8 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
                     className="mt-0.5 h-[16px] w-[16px] accent-[#eb6834]"
                   />
                   <span>
-                    <span className="block text-[12.5px] font-bold text-[var(--navy)]">Link bénévole systématique sur chaque créneau</span>
-                    <span className="block text-[11.5px] leading-[1.4] text-[var(--slate)]">Un rappel « Link bénévole à prévoir » s&apos;affiche dans le Planning les jours de ses créneaux, tant qu&apos;aucun Link n&apos;est créé pour ce jour-là.</span>
+                    <span className="block text-[12.5px] font-bold text-[var(--navy)]">Link citoyen systématique sur chaque créneau</span>
+                    <span className="block text-[11.5px] leading-[1.4] text-[var(--slate)]">Un rappel « Link citoyen à prévoir » s&apos;affiche dans le Planning les jours de ses créneaux, tant qu&apos;aucun Link n&apos;est créé pour ce jour-là.</span>
                   </span>
                 </label>
               )}
@@ -926,21 +930,31 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
             </label>
           )}
           {show("options") && current.kind === "partner" && (
-            <label className="mb-4 flex items-start gap-2.5 rounded-[14px] border-[1.5px] p-3" style={{ borderColor: current.benevoleOnly ? "#eb6834" : "var(--border)", background: current.benevoleOnly ? "rgba(235,104,52,.08)" : "var(--card)" }}>
-              <input
-                type="checkbox"
-                disabled={readOnly}
-                checked={!!current.benevoleOnly}
-                onChange={(e) => updateEntity((entity) => (entity.kind === "partner" ? { ...entity, benevoleOnly: e.target.checked } : entity))}
-                className="mt-0.5 h-[17px] w-[17px] accent-[#eb6834]"
-              />
-              <span>
-                <span className="flex items-center gap-2 text-[13px] font-bold text-[var(--navy)]">Éligible collecte bénévole <BetaBadge label="Bêta test" /></span>
-                <span className="block text-[11.5px] leading-[1.4] text-[var(--slate)]">
-                  Ce partenaire sort du planning pro classique et n&apos;a plus accès à la collecte exceptionnelle classique — il passe par les Links Bénévoles (ou une collecte « pro » planifiée, relabellisée pour lui). Pense aussi à activer 🎒 et/ou 🚗 dans Links Bénévoles.
-                </span>
-              </span>
-            </label>
+            <div className="mb-4">
+              <div className="mb-1.5 text-[13px] font-bold text-[var(--navy)]">Mode de collecte</div>
+              <div className="grid grid-cols-2 gap-2">
+                {([[false, "🚚 Camion", "Collecté par le logisticien, dans le planning de la tournée."], [true, "🚶 Citoyen", "Collecté à pied ou à vélo par un citoyen (Link) : hors planning du camion, jusqu'à 25 kg par personne, 3 personnes maximum."]] as const).map(([val, label, help]) => {
+                  const on = !!current.benevoleOnly === val;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => updateEntity((entity) => (entity.kind === "partner" ? { ...entity, benevoleOnly: val } : entity))}
+                      className="rounded-[14px] border-[1.5px] p-3 text-left disabled:opacity-70"
+                      style={{ borderColor: on ? "#eb6834" : "var(--border)", background: on ? "rgba(235,104,52,.08)" : "var(--card)" }}
+                    >
+                      <span className="block text-[13px] font-bold text-[var(--navy)]">{label}</span>
+                      <span className="mt-0.5 block text-[11px] leading-[1.4] text-[var(--slate)]">{help}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-[var(--slate)]">Le partenaire ne voit pas cette différence : il fait simplement une demande de collecte.</p>
+            </div>
+          )}
+          {show("options") && current.kind === "partner" && current.benevoleOnly && cityId && (
+            <CitizenSettings key={current.id} partnerId={current.id} cityId={cityId} readOnly={readOnly} />
           )}
           <div className={`mb-4 ${pm ? "hidden" : "flex"} items-center gap-1.5 text-[11.5px] font-semibold text-[var(--good)] transition-opacity ${autosaveVisible ? "opacity-100" : "opacity-0"}`}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" className="h-[13px] w-[13px]">
@@ -987,7 +1001,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
                   onPick={(hit) => updateEntity((entity) => ({ ...entity, address: hit.label }))}
                   placeholder="Numéro, rue, code postal, ville"
                 />
-                <p className="mt-1 text-[11px] font-semibold text-[var(--muted)]">Choisis une suggestion dans la liste pour garantir un matching fiable avec les Links Bénévoles.</p>
+                <p className="mt-1 text-[11px] font-semibold text-[var(--muted)]">Choisis une suggestion dans la liste pour garantir un matching fiable avec les Links citoyens.</p>
               </div>
               <div>
                 <label className={labelCls}>Numéro SIREN</label>
@@ -1086,7 +1100,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
                   </label>
                   <p className="mb-2 text-[11.5px] text-[var(--slate)]">
                     Renseigne un jour + une plage horaire pour que cette association apparaisse automatiquement dans le Planning ce jour-là, sans avoir à l&apos;ajouter à la main chaque semaine.
-                    Ne sert qu&apos;au planning pro — sans effet sur Links Bénévoles, qui se base sur les horaires d&apos;ouverture ci-dessous.
+                    Ne sert qu&apos;au planning pro — sans effet sur Links citoyens, qui se base sur les horaires d&apos;ouverture ci-dessous.
                   </p>
                   {formatCreneaux(current.creneaux) && <p className="mb-2 text-[12px] font-semibold text-[var(--navy)]">{formatCreneaux(current.creneaux)}</p>}
                   <SlotsEditor
@@ -1236,7 +1250,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
             <AccordionSection hide={pm && bubble !== "accueil"} title="Horaires d'ouverture et équipements sur site" sectionKey="accueil" open={openSections.has("accueil")} onToggle={toggleSection}>
               <div className="mb-3.5">
                 <label className={labelCls}>
-                  Horaires d&apos;ouverture <span className="font-normal text-[var(--muted)]">(utilisés pour trouver l&apos;association la plus proche ouverte, dans Links Bénévoles)</span>
+                  Horaires d&apos;ouverture <span className="font-normal text-[var(--muted)]">(utilisés pour trouver l&apos;association la plus proche ouverte, dans Links citoyens)</span>
                 </label>
                 <div className="flex flex-col overflow-hidden rounded-[14px] border border-[var(--border)]">
                   {DAYS.map((d) => {

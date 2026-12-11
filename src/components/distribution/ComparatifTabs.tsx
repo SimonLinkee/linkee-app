@@ -293,7 +293,7 @@ export default function ComparatifTabs({
                   {links.map((l) => (
                     <tr key={l.id} className="border-t border-[var(--border)]">
                       <td className="px-3 py-2 font-semibold text-[var(--navy)]">{(l.denree && DENREE_TO_CAT[l.denree]) || "Autre"}</td>
-                      <td className="px-3 py-2 text-[var(--navy)]">{l.denree || "Link bénévole"}</td>
+                      <td className="px-3 py-2 text-[var(--navy)]">{l.denree || "Link citoyen"}</td>
                       <td className="px-3 py-2 text-[var(--navy)]">{first(l.partners)?.name ?? "Partenaire"}</td>
                       <td className="px-3 py-2 whitespace-nowrap"><span className="rounded-[40px] px-2 py-0.5 text-[10.5px] font-bold" style={{ background: "var(--good-bg)", color: "var(--good)" }}>Bénévole (≤ 25 kg)</span></td>
                       <td className="px-3 py-2 text-right font-bold tabular-nums text-[var(--navy)]">{r1(kgNum(l.weight_actual ?? l.kg_estime)).toLocaleString("fr-FR")}</td>

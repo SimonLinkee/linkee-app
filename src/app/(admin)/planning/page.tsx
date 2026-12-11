@@ -1102,7 +1102,7 @@ export default function PlanningPage() {
           )}
           {!ro && iso >= isoDate(new Date()) && linkReminders.length > 0 && (
             <div className="mb-3 rounded-2xl border-[1.5px] border-[#eb6834] bg-[rgba(235,104,52,.08)] p-4">
-              <h4 className="mb-2.5 font-display text-[15px] font-extrabold text-[#eb6834]">Links bénévoles à prévoir ({linkReminders.filter((r) => !r.linked).length})</h4>
+              <h4 className="mb-2.5 font-display text-[15px] font-extrabold text-[#eb6834]">Links citoyens à prévoir ({linkReminders.filter((r) => !r.linked).length})</h4>
               <div className="flex flex-col gap-2">
                 {linkReminders.map((r) => (
                   <div key={r.partnerId} className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--card)] px-3.5 py-2.5">

@@ -110,7 +110,7 @@ export async function DELETE(request: Request) {
       if (!body.anonymize) {
         return NextResponse.json(
           {
-            error: `Ce bénévole a ${linkCount} Link(s) à son actif : la suppression casserait cet historique. Utilise "Anonymiser" pour retirer son nom, son téléphone et son adresse tout en gardant les statistiques.`,
+            error: `Ce Linker a ${linkCount} Link(s) à son actif : la suppression casserait cet historique. Utilise "Anonymiser" pour retirer son nom, son téléphone et son adresse tout en gardant les statistiques.`,
             canAnonymize: true,
           },
           { status: 409 },

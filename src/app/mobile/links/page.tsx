@@ -45,8 +45,8 @@ const first = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v)
 const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 
 /** Visibilité mobile des Links Bénévoles (Superadmin, Responsable d'antenne, Resp. Distribution) : ce qui se
- * passe en ce moment côté collectes bénévoles, avec le téléphone du Linker dès qu'un Link est pris en charge —
- * pour pouvoir intervenir dans le réel (appeler le bénévole, relancer un partenaire…). */
+ * passe en ce moment côté collectes citoyennes, avec le téléphone du Linker dès qu'un Link est pris en charge —
+ * pour pouvoir intervenir dans le réel (appeler le Linker, relancer un partenaire…). */
 export default function MobileLinksPage() {
   const supabase = useMemo(() => createClient(), []);
   const { ready, cityId, city, isAll } = useCity();
@@ -87,7 +87,7 @@ export default function MobileLinksPage() {
   return (
     <div>
       <h1 className="mb-1 flex items-center gap-2 font-display text-[26px] leading-tight font-black text-[var(--navy)]">Link citoyen <BetaBadge label="Bêta test" /></h1>
-      <p className="mb-4 text-[13px] text-[var(--slate)]">Petites collectes confiées à des bénévoles (Linkers) — {city?.name ?? ""}.</p>
+      <p className="mb-4 text-[13px] text-[var(--slate)]">Petites collectes confiées à des citoyens (Linkers) — {city?.name ?? ""}.</p>
       <BetaNote href="/mobile/remontees" className="mb-4" />
 
       {isAll ? (

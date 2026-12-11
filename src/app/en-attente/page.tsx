@@ -24,7 +24,7 @@ export default function EnAttentePage() {
           l&apos;activer — vous pourrez ensuite vous reconnecter.
         </p>
         <p className="mt-4 text-[12.5px] leading-relaxed text-[var(--slate)]">
-          Tu t&apos;es inscrit·e comme <strong className="text-[var(--navy)]">Linker bénévole</strong> ?{" "}
+          Tu t&apos;es inscrit·e comme <strong className="text-[var(--navy)]">Linker citoyen</strong> ?{" "}
           <Link href="/linker/inscription" className="font-bold text-[var(--turquoise)] underline">
             Termine ton inscription
           </Link>

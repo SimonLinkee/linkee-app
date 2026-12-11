@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import PhotoStrip from "@/components/PhotoStrip";
 import { MAX_KG } from "@/lib/linker/gamification";
 import { matchNearestOpenBeneficiary } from "@/lib/linker/matching";
+import { creneauxDayKey, type Creneaux } from "@/lib/creneaux";
 
 const ORANGE = "#eb6834";
 const fieldCls = "h-[46px] w-full rounded-[14px] border-2 border-[var(--border)] bg-[var(--input-bg)] px-3.5 text-[14px] font-medium text-[var(--navy)] outline-none focus:border-[var(--turquoise)]";
@@ -13,13 +14,15 @@ const DENREE_OPTIONS = ["Secs", "Fruits et légumes", "Produits frais", "Plats p
 // départs toutes les 30 min, 6h à 22h — la fenêtre dure toujours 1h pile (fin calculée automatiquement)
 const START_OPTIONS = Array.from({ length: 33 }, (_, i) => { const m = 360 + i * 30; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; });
 
-type PartnerInfo = { city_id: string; address: string | null; allow_backpack: boolean };
+type PartnerInfo = { city_id: string; address: string | null; creneaux: Creneaux | null };
 // Lignes renvoyées par la fonction partner_links (nom de l'association de destination, niveau du Linker — jamais de contacts)
-type LinkRow = { id: string; status: string; kg_estime: number; is_fresh: boolean; window_date: string; window_from: string; window_to: string; asso_confirmed: boolean; beneficiary_name: string | null; linker_level: number | null };
+type LinkRow = { id: string; status: string; kg_estime: number; is_fresh: boolean; window_date: string; window_from: string; window_to: string };
+const PER_PASSAGE = MAX_KG.walk; // 25 kg par personne
+const MAX_PASSAGES = 3;
 
 const STATUS_UI: Record<string, { l: string; bg: string; fg: string }> = {
-  proposee: { l: "En attente d'un Linker", bg: "var(--track)", fg: "var(--slate)" },
-  acceptee: { l: "Acceptée", bg: "rgba(42,120,214,.16)", fg: "#2a78d6" },
+  proposee: { l: "En attente de prise en charge", bg: "var(--track)", fg: "var(--slate)" },
+  acceptee: { l: "Prise en charge", bg: "rgba(42,120,214,.16)", fg: "#2a78d6" },
   collectee: { l: "Collectée", bg: "var(--warn-bg)", fg: "var(--warn)" },
   livree: { l: "Livrée", bg: "var(--good-bg)", fg: "var(--good)" },
   annulee: { l: "Annulée", bg: "var(--critical-bg)", fg: "var(--critical)" },
@@ -30,7 +33,7 @@ const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 const nowHM = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
 
-/** "Links Bénévoles" tab of the partner space: request a small volunteer collection (under 80 kg), see its status live. */
+/** « Collecte rapide » de l'espace partenaire : une petite collecte (jusqu'à 75 kg) à faire partir vite, avec son suivi. Le partenaire ne voit jamais qui vient (citoyens) ni où ça part. */
 export default function PartnerLinks({ partnerId }: { partnerId: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [info, setInfo] = useState<PartnerInfo | null>(null);
@@ -38,7 +41,6 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [switching, setSwitching] = useState(false);
   const [ok, setOk] = useState<string | null>(null);
   const [catKg, setCatKg] = useState<Record<string, string>>({});
   const [fresh, setFresh] = useState(false);
@@ -48,7 +50,7 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
 
   async function load() {
     const [p, l] = await Promise.all([
-      supabase.from("partners").select("city_id,address,allow_backpack").eq("id", partnerId).is("deleted_at", null).maybeSingle(),
+      supabase.from("partners").select("city_id,address,creneaux:fiche->creneaux").eq("id", partnerId).is("deleted_at", null).maybeSingle(),
       supabase.rpc("partner_links", { p_partner: partnerId }),
     ]);
     setInfo((p.data as PartnerInfo) ?? null);
@@ -60,31 +62,28 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partnerId]);
 
-  // le partenaire active / coupe lui-même les collectes par bénévoles (sac à dos, 25 kg max) ; la base le vérifie
-  async function toggleBackpack(next: boolean) {
-    setSwitching(true);
-    setMsg(null);
-    const { data, error } = await supabase.from("partners").update({ allow_backpack: next }).eq("id", partnerId).select("id");
-    setSwitching(false);
-    if (error || !data?.length) return setMsg("Changement impossible : " + (error?.message ?? "la base l'a refusé") + ".");
-    setInfo((prev) => (prev ? { ...prev, allow_backpack: next } : prev));
-  }
-
   if (loading) return <p className="text-[13px] text-[var(--slate)]">Chargement…</p>;
   if (!info) return <p className="text-[13px] text-[var(--slate)]">Fiche introuvable.</p>;
 
-  const cap = MAX_KG.walk;
+  const cap = PER_PASSAGE * MAX_PASSAGES; // 75 kg : jusqu'à 3 passages de 25 kg
   const catRows = DENREE_OPTIONS.map((d) => ({ denree: d, kg: Math.max(0, Number((catKg[d] ?? "0").replace(",", ".")) || 0) })).filter((r) => r.kg > 0);
   const vol = Math.round(catRows.reduce((s, r) => s + r.kg, 0) * 10) / 10;
   const denreeSummary = catRows.map((r) => `${r.denree} (${r.kg} kg)`).join(", ");
   const end = `${String(Math.floor((toMin(start) + 60) / 60) % 24).padStart(2, "0")}:${String((toMin(start) + 60) % 60).padStart(2, "0")}`;
   const leadMin = date === todayIso() ? toMin(start) - nowHM() : 999;
+  const passages = Math.min(MAX_PASSAGES, Math.max(1, Math.ceil(vol / PER_PASSAGE)));
+  // pas de demande à moins de 30 min de la fermeture : on prend la fin du dernier créneau de la fiche pour ce jour
+  const closeMin = (() => {
+    const slots = (info.creneaux ?? {})[creneauxDayKey(date)] ?? [];
+    const closes = slots.map((sl) => toMin(sl.close)).filter((m) => Number.isFinite(m));
+    return closes.length ? Math.max(...closes) : null;
+  })();
   const conds: [string, boolean][] = [
     ["Au moins une catégorie avec un poids renseigné", catRows.length > 0],
     [`Volume total ≤ ${cap} kg`, vol > 0 && vol <= cap],
     ["Au moins 30 min entre maintenant et le début de la fenêtre", leadMin >= 30],
     ["Photo des produits à collecter", photoPaths.length > 0],
-    ["Collecte bénévole activée sur ta fiche 🎒", info.allow_backpack],
+    [closeMin == null ? "Heure de collecte cohérente avec tes horaires" : `Début au moins 30 min avant ta fermeture (${String(Math.floor(closeMin / 60)).padStart(2, "0")}:${String(closeMin % 60).padStart(2, "0")})`, closeMin == null || toMin(start) <= closeMin - 30],
   ];
   const okAll = conds.every(([, k]) => k);
 
@@ -94,19 +93,19 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
     if (!okAll) return setMsg("Corrige les conditions ci-dessous avant d'envoyer.");
     if (!info!.address) return setMsg("Ajoute d'abord ton adresse dans « Ma fiche ».");
     setBusy(true);
-    const match = await matchNearestOpenBeneficiary(supabase, info!.city_id, info!.address, date, start, end);
-    if (!match) {
-      setBusy(false);
-      return setMsg("Aucune association disponible sur ce créneau. Essaie une autre date ou un autre horaire.");
-    }
-    const { error } = await supabase.from("links").insert({
-      city_id: info!.city_id, partner_id: partnerId, beneficiary_id: match.id, status: "proposee",
-      kg_estime: vol, is_fresh: fresh, mode_required: "walk", window_date: date, window_from: start + ":00", window_to: end + ":00",
+    // la destination (association par défaut du jour, sinon la plus proche) est choisie côté Linkee : le partenaire ne la voit pas
+    const match = await matchNearestOpenBeneficiary(supabase, info!.city_id, info!.address, date, start, end).catch(() => null);
+    // au-delà de 25 kg : plusieurs passages en même temps (25 kg chacun au maximum, 3 au plus)
+    const each = Math.round((vol / passages) * 10) / 10;
+    const rows = Array.from({ length: passages }, () => ({
+      city_id: info!.city_id, partner_id: partnerId, beneficiary_id: match?.id ?? null, status: "proposee",
+      kg_estime: each, is_fresh: fresh, mode_required: "walk", window_date: date, window_from: start + ":00", window_to: end + ":00",
       denree: denreeSummary, photo_paths: photoPaths,
-    });
+    }));
+    const { error } = await supabase.from("links").insert(rows);
     setBusy(false);
-    if (error) return setMsg("Envoi impossible : " + error.message + " (la migration 025 est-elle passée ?)");
-    setOk(`Demande envoyée aux Linkers proches — destination : ${match.name} (${match.distanceKm} km).`);
+    if (error) return setMsg("Envoi impossible : " + error.message);
+    setOk(passages > 1 ? `Demande envoyée : ${passages} passages simultanés prévus. Tu seras prévenu dès qu'elle est prise en charge.` : "Demande envoyée. Tu seras prévenu dès qu'elle est prise en charge.");
     setCatKg({});
     setFresh(false);
     setPhotoPaths([]);
@@ -116,21 +115,10 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-4" style={{ borderTop: `4px solid ${ORANGE}` }}>
-        <h3 className="font-display text-[17px] font-extrabold text-[var(--navy)]">Demander un Link</h3>
+        <h3 className="font-display text-[17px] font-extrabold text-[var(--navy)]">Demander une collecte rapide</h3>
         <p className="mt-0.5 mb-3 text-[12.5px] text-[var(--slate)]">
-          Un petit volume à faire partir vite, sans attendre la tournée du logisticien ? Un bénévole (Linker) peut venir le chercher à pied ou à vélo — jusqu&apos;à {cap} kg.
+          Un petit volume à faire partir vite, sans attendre la tournée ? Indique les produits, le jour et l&apos;heure : on s&apos;occupe du reste. Jusqu&apos;à {cap} kg.
         </p>
-
-        <div className="mb-3 flex items-center gap-3 rounded-[14px] border border-[var(--border)] bg-[var(--input-bg)] px-3.5 py-2.5">
-          <span className="text-[22px]">🎒</span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-bold text-[var(--navy)]">Collectes par des bénévoles</span>
-            <span className="block text-[11.5px] leading-[1.35] text-[var(--slate)]">À pied ou à vélo, {cap} kg maximum par Link. Tu peux l&apos;activer ou le couper quand tu veux.</span>
-          </span>
-          <button type="button" disabled={switching} aria-pressed={info.allow_backpack} aria-label="Activer les collectes par des bénévoles" onClick={() => toggleBackpack(!info.allow_backpack)} className="relative h-7 w-[46px] flex-none rounded-[40px] disabled:opacity-60" style={{ background: info.allow_backpack ? "var(--turquoise)" : "var(--border)" }}>
-            <span className="absolute top-[3px] h-[22px] w-[22px] rounded-full bg-white transition-all" style={{ left: info.allow_backpack ? 20 : 3 }} />
-          </button>
-        </div>
 
         <label className={labelCls}>Produits à collecter — poids estimé par catégorie</label>
         <div className="mb-3 flex flex-col gap-1.5">
@@ -153,6 +141,21 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
           <div className="mt-1 flex items-center justify-between rounded-[12px] bg-[var(--track)] px-3.5 py-2">
             <span className="text-[12px] font-bold text-[var(--slate)]">Total</span>
             <span className="font-display text-[16px] font-black" style={{ color: ORANGE }}>{vol} kg</span>
+          </div>
+          <div className="mt-1.5 rounded-[12px] bg-[var(--track)] px-3.5 py-2.5">
+            <div className="flex gap-1" role="img" aria-label={`${passages} passage${passages > 1 ? "s" : ""} pour ${vol} kg`}>
+              {Array.from({ length: MAX_PASSAGES }, (_, i) => {
+                const fill = Math.max(0, Math.min(1, (vol - i * PER_PASSAGE) / PER_PASSAGE));
+                return (
+                  <span key={i} className="h-3 flex-1 overflow-hidden rounded-full bg-[var(--card)]">
+                    <span className="block h-full rounded-full transition-all" style={{ width: `${fill * 100}%`, background: ORANGE }} />
+                  </span>
+                );
+              })}
+            </div>
+            <div className="mt-1.5 text-[11.5px] font-bold text-[var(--slate)]">
+              {vol > cap ? `Maximum ${cap} kg par demande.` : vol <= 0 ? "Indique les poids pour voir le nombre de passages." : `${passages} passage${passages > 1 ? "s" : ""} prévu${passages > 1 ? "s" : ""} (${PER_PASSAGE} kg maximum chacun)`}
+            </div>
           </div>
         </div>
 
@@ -190,12 +193,12 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
         {ok && <div className="mb-3 rounded-[14px] bg-[var(--good-bg)] px-3.5 py-2.5 text-[12.5px] font-bold text-[var(--good)]">📨 {ok}</div>}
 
         <button type="button" disabled={busy || !okAll} onClick={submit} className="flex min-h-[48px] w-full items-center justify-center rounded-[40px] font-display text-[15px] font-bold text-white disabled:opacity-45" style={{ background: "var(--navy-deep)" }}>
-          {busy ? "Recherche de l'association la plus proche…" : "Envoyer la demande"}
+          {busy ? "Envoi…" : "Envoyer la demande"}
         </button>
       </div>
 
       <div className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-4">
-        <h3 className="font-display text-[15px] font-extrabold text-[var(--navy)]">Historique de tes Links</h3>
+        <h3 className="font-display text-[15px] font-extrabold text-[var(--navy)]">Historique de tes demandes</h3>
         {links.length === 0 && <p className="mt-2 text-[12.5px] text-[var(--slate)]">Aucune demande pour l&apos;instant.</p>}
         <div className="mt-2 flex flex-col gap-2">
           {links.map((l) => {
@@ -204,7 +207,6 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
               <div key={l.id} className="flex items-center gap-3 rounded-[14px] border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2.5">
                 <span className="min-w-0 flex-1">
                   <span className="block text-[12.5px] font-bold text-[var(--navy)]">{fmtDay(l.window_date)} · {l.window_from.slice(0, 5)}–{l.window_to.slice(0, 5)} · {l.kg_estime} kg{l.is_fresh ? " · 🧊" : ""}</span>
-                  <span className="block text-[11px] font-semibold text-[var(--slate)]">→ {l.beneficiary_name ?? "—"}{l.linker_level != null ? ` · pris en charge par un Linker (niveau ${l.linker_level})` : ""}</span>
                 </span>
                 <span className="flex-none rounded-[40px] px-2.5 py-1 text-[10.5px] font-bold" style={{ background: st.bg, color: st.fg }}>{st.l}</span>
               </div>

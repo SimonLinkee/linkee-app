@@ -46,7 +46,7 @@ const ROLE_LABELS: Record<Role, string> = {
   logisticien: "Logisticien",
   partenaire: "Partenaire",
   beneficiaire: "Bénéficiaire",
-  linker: "Linker (bénévole)",
+  linker: "Linker (citoyen)",
   en_attente: "En attente",
 };
 const ROLE_ORDER: Role[] = ["admin_principal", "comptabilite", "resp_rh", "admin_local", "resp_distribution", "logisticien", "partenaire", "beneficiaire", "linker", "en_attente"];

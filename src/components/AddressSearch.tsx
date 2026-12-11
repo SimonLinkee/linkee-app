@@ -7,7 +7,7 @@ export type AddressHit = { label: string; lat: number; lng: number; postcode: st
 /**
  * Champ de recherche d'adresse : interroge la Base Adresse Nationale (api-adresse.data.gouv.fr) au fil de la
  * frappe et ne fait remonter (onPick) que des adresses réellement référencées, avec leurs coordonnées — pour
- * garantir que l'adresse enregistrée est géolocalisable (donc utilisable par les distances Links Bénévoles).
+ * garantir que l'adresse enregistrée est géolocalisable (donc utilisable par les distances Links citoyens).
  * Le texte tapé reste éditable librement (onChange) ; c'est le choix d'une suggestion (onPick) qui "valide" l'adresse.
  */
 export default function AddressSearch({

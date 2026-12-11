@@ -12,7 +12,7 @@ export const canAdminCity = (role: string | null | undefined) => isSuper(role) |
 //   admin_local       = Responsable d'antenne   : pilote SA ville comme un admin (migration 047) — tout sauf "Villes & comptes",
 //                                                 "Historique & sauvegardes" et les autres villes
 //   resp_distribution = Resp. Distribution      : Distribution only
-//   linker             = Linker (bénévole)       : espace 100% client sous /linker (signup, carte, missions, gamification)
+//   linker             = Linker (citoyen)       : espace 100% client sous /linker (signup, carte, missions, gamification)
 // After sign-in the last two roles land on /version: full PC version or quick mobile entry (/saisie-mobile).
 const SUPER_ONLY = ['/dashboard', '/partenaires', '/associations', '/beneficiaires', '/flotte', '/todo', '/villes-comptes', '/historique', '/journee', '/espace-partenaire', '/espace-beneficiaire', '/mobile', '/links-benevoles', '/linker', '/valeur-des-dons', '/comptabilite', '/organigramme']
 // « Villes & comptes » et « Historique & sauvegardes » restent réservés au Superadmin.
@@ -42,7 +42,7 @@ export const ROLE_LABEL: Record<string, string> = {
   logisticien: 'Logisticien',
   partenaire: 'Partenaire',
   beneficiaire: 'Bénéficiaire',
-  linker: 'Linker (bénévole)',
+  linker: 'Linker (citoyen)',
   en_attente: 'En attente',
 }
 

@@ -139,7 +139,7 @@ export default function LinkerInscriptionPage() {
       <div className="mx-auto max-w-[440px]">
         <div className="mb-2 flex justify-center"><BetaBadge label="Bêta test" /></div>
         <h1 className="text-center font-display text-[26px] font-black text-[var(--navy)]">Crée ton Linker</h1>
-        <p className="mt-1 text-center text-[13px] font-semibold text-[var(--slate)]">{showAuthFields ? "Ton compte bénévole, en une minute." : "Encore un peu d'infos, et c'est prêt !"}</p>
+        <p className="mt-1 text-center text-[13px] font-semibold text-[var(--slate)]">{showAuthFields ? "Ton compte citoyen, en une minute." : "Encore un peu d'infos, et c'est prêt !"}</p>
 
         <div className="mt-5 rounded-[22px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
           <div className="mb-1 rounded-[18px]" style={{ background: "linear-gradient(180deg,#d9f3ff,#f4e9ff)" }}>
@@ -176,7 +176,7 @@ export default function LinkerInscriptionPage() {
           <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-[12.5px] leading-[1.5] font-semibold text-[var(--slate)]">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-[17px] w-[17px] flex-none accent-[var(--turquoise)]" />
             <span>
-              J&apos;accepte que Linkee utilise mes données (prénom, téléphone, ville) pour organiser les collectes bénévoles — voir la{" "}
+              J&apos;accepte que Linkee utilise mes données (prénom, téléphone, ville) pour organiser les collectes citoyennes — voir la{" "}
               <a href="/politique-de-confidentialite" target="_blank" rel="noopener noreferrer" className="font-bold text-[var(--turquoise)] underline">politique de confidentialité</a>.
             </span>
           </label>

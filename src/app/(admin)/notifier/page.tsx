@@ -15,7 +15,7 @@ const AUDIENCES: { k: Audience; label: string; hint: string }[] = [
   { k: "user", label: "Une personne", hint: "Un compte précis de la ville." },
   { k: "logisticiens", label: "Tous les logisticiens", hint: "Les logisticiens de la ville." },
   { k: "equipe", label: "Toute l'équipe", hint: "Logisticiens, responsables d'antenne, resp. distribution de la ville et le Superadmin." },
-  { k: "linkers", label: "Tous les Linkers", hint: "Les bénévoles Linkers de la ville." },
+  { k: "linkers", label: "Tous les Linkers", hint: "Les Linkers (citoyens) de la ville." },
 ];
 const ROLE_LABEL: Record<string, string> = { logisticien: "Logisticien", admin_local: "Resp. d'antenne", resp_distribution: "Resp. distribution", comptabilite: "Comptabilité", admin_principal: "Superadmin", linker: "Linker" };
 const SUGGESTIONS = ["Rappel : pense à prendre des photos à chaque collecte.", "Changement de dernière minute : regarde ton planning.", "Réunion d'équipe demain, merci de confirmer ta présence."];
