@@ -454,6 +454,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
   const [activeFilter, setActiveFilter] = useState<"" | "actif" | "inactif">("actif"); // par défaut : seulement les actifs (les inactifs se retrouvent via le filtre)
   const [catFilter, setCatFilter] = useState(""); // bénéficiaires : typologie
   const [rythmeFilter, setRythmeFilter] = useState<"" | Rythme | "none">(""); // partenaires : régulier / ponctuel
+  const [modeFilter, setModeFilter] = useState<"" | "citoyen" | "camion">(""); // partenaires : mode de collecte
   const [sortBy, setSortBy] = useState<"nom" | "statut" | "typologie">("nom");
   const [deleteTarget, setDeleteTarget] = useState<Entity | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -631,9 +632,22 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
     .filter((e) => !statusFilter || (e.kind === "partner" && (e.activityStatus || "Non défini") === statusFilter))
     .filter((e) => !catFilter || (e.kind === "beneficiaire" && e.cat === catFilter))
     .filter((e) => !rythmeFilter || (e.kind === "partner" && (rythmeFilter === "none" ? !e.rythme : e.rythme === rythmeFilter)))
+    .filter((e) => !modeFilter || (e.kind === "partner" && (modeFilter === "citoyen" ? !!e.benevoleOnly : !e.benevoleOnly)))
     .sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || a.name.localeCompare(b.name));
   const pinned = filteredList.filter((e) => e.kind === "beneficiaire" && e.pinned);
   const rest = filteredList.filter((e) => !(e.kind === "beneficiaire" && e.pinned));
+
+  // Bascule rapide « Link citoyen » depuis la liste (même effet que le choix Camion / Citoyen de la fiche, migration 105)
+  async function toggleCitizen(e: Entity) {
+    if (e.kind !== "partner" || readOnly) return;
+    const next = !e.benevoleOnly;
+    setPartners((prev) => prev.map((p) => (p.id === e.id ? { ...p, benevoleOnly: next } : p)));
+    const { error } = await supabase.from("partners").update({ benevole_only: next, allow_backpack: next }).eq("id", e.id);
+    if (error) {
+      setPartners((prev) => prev.map((p) => (p.id === e.id ? { ...p, benevoleOnly: !next } : p)));
+      showToast("Changement impossible : " + error.message);
+    } else showToast(next ? `« ${e.name} » : Link citoyen activé (hors tournée du camion).` : `« ${e.name} » : repasse en collecte par le camion.`);
+  }
 
   function Row({ e }: { e: Entity }) {
     const active = e.id === currentId;
@@ -671,6 +685,18 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
         <span className="flex flex-none flex-col items-end gap-1">
           {e.kind === "beneficiaire" && e.pinned && (
             <span className="rounded-[40px] bg-[#2a78d6] px-1.5 py-0.5 text-[9px] font-bold text-white uppercase">Linkee</span>
+          )}
+          {e.kind === "partner" && (
+            <button
+              type="button"
+              disabled={readOnly}
+              title={e.benevoleOnly ? "Link citoyen activé — cliquer pour repasser en camion" : "Activer le Link citoyen (collecte à pied / à vélo)"}
+              onClick={(ev) => { ev.stopPropagation(); void toggleCitizen(e); }}
+              className="rounded-[40px] border px-1.5 py-0.5 text-[9px] font-bold uppercase disabled:cursor-default"
+              style={e.benevoleOnly ? { background: "#eb6834", borderColor: "#eb6834", color: "#fff" } : { background: "transparent", borderColor: "var(--border)", color: "var(--muted)" }}
+            >
+              {e.benevoleOnly ? "🚶 Citoyen" : "Citoyen"}
+            </button>
           )}
           {e.kind === "partner" && e.active && e.rythme && (
             <span className="rounded-[40px] px-1.5 py-0.5 text-[9px] font-bold text-white uppercase" style={{ background: RYTHME_OPTIONS.find((o) => o.k === e.rythme)?.color }}>
@@ -826,6 +852,17 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
                   ))}
                 </select>
               </div>
+              {current.kind === "partner" && current.benevoleOnly && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] border-[1.5px] border-[#eb6834] bg-[rgba(235,104,52,.08)] px-3.5 py-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-[40px] bg-[#eb6834] px-3 py-1 text-[12px] font-bold text-white">🚶 Link citoyen</span>
+                  <span className="text-[12.5px] font-semibold text-[var(--navy)]">
+                    {current.rythme === "regulier" ? "Récurrent" : current.rythme === "ponctuel" ? "Ponctuel" : "Rythme non défini"}
+                    {" · "}
+                    {formatCreneaux(current.creneaux) || "aucun créneau renseigné"}
+                  </span>
+                  <span className="text-[11.5px] text-[var(--slate)]">Hors tournée du camion · 25 kg par personne, 3 maximum</span>
+                </div>
+              )}
             </div>
             <div className="flex flex-none items-center gap-2">
               <span className="text-xs font-semibold text-[var(--slate)]">
@@ -1593,6 +1630,13 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
             {ACTIVITY_STATUS_OPTIONS.map((o) => (
               <option key={o} value={o}>{o}</option>
             ))}
+          </select>
+        )}
+        {tab === "partner" && (
+          <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value as typeof modeFilter)} className="rounded-[40px] border border-[var(--border)] bg-[var(--card)] px-3 py-[9px] text-[12.5px] font-semibold text-[var(--slate)]">
+            <option value="">Camion et citoyen</option>
+            <option value="citoyen">🚶 Link citoyen</option>
+            <option value="camion">🚚 Camion</option>
           </select>
         )}
         {tab === "partner" ? (
