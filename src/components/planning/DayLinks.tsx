@@ -126,6 +126,9 @@ export default function DayLinks({ cityId, day, canAssign, refresh = 0 }: { city
               </span>
               <span className="flex-none text-[12.5px] font-bold text-[var(--navy)]">{taker ? `🙋 ${nameOf(taker.profiles)}` : <span className="font-semibold text-[var(--slate)]">—</span>}</span>
               <span className="flex-none rounded-[40px] px-2.5 py-0.5 text-[11px] font-bold" style={{ background: st.bg, color: st.fg }}>{st.l}</span>
+              {l.status === "proposee" && !l.linker_id && new Date(`${day}T${l.window_from}`).getTime() - 5 * 60000 <= Date.now() && (
+                <span title="Les Linkers ne voient plus un Link dont l'heure de début est passée : modifie l'horaire (✎) pour le rendre visible." className="flex-none rounded-[40px] bg-[var(--critical-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--critical)]">⏰ Heure passée : invisible des Linkers</span>
+              )}
               {canChange && (
                 <select value="" onChange={(e) => void assign(l, e.target.value)} className="h-8 max-w-[220px] flex-none rounded-[10px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] font-bold text-[var(--navy)] outline-none focus:border-[var(--turquoise)]">
                   <option value="">{l.status === "acceptee" ? "Réattribuer à…" : "Attribuer à…"}</option>

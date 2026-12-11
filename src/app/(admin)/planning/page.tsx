@@ -100,6 +100,21 @@ const DENREE_OPTIONS = ["Secs", "Fruits et légumes", "Produits frais", "Plats p
 const DOW_NAMES = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
 const MONTH_NAMES = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
+/** Horaire par défaut d'un Link lancé depuis le Planning : le jour même, la prochaine demi-heure dans au moins 20 min (une heure de début passée rend le Link invisible des Linkers). */
+function defaultLinkWindow(dayIso: string, slot?: { open?: string; close?: string }): { from: string; to: string } {
+  const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const toMin = (t?: string) => (t ? parseInt(t.slice(0, 2)) * 60 + parseInt(t.slice(3, 5)) : NaN);
+  let from = Number.isFinite(toMin(slot?.open)) ? toMin(slot?.open) : 10 * 60;
+  if (dayIso === isoDate(new Date())) {
+    const n = new Date();
+    from = Math.max(from, Math.ceil((n.getHours() * 60 + n.getMinutes() + 20) / 30) * 30);
+  }
+  from = Math.min(from, 22 * 60);
+  let to = toMin(slot?.close);
+  if (!(to > from + 15)) to = Math.min(from + 60, 23 * 60 + 30);
+  return { from: hm(from), to: hm(to) };
+}
+
 function isoDate(d: Date) {
   const m = d.getMonth() + 1;
   const day = d.getDate();
@@ -343,6 +358,15 @@ export default function PlanningPage() {
   }
 
   const iso = isoDate(currentDate);
+  // horaire proposé pour un Link citoyen : refait à chaque changement de lieu ou de jour (toujours dans le futur le jour même)
+  useEffect(() => {
+    const pl = places.find((x) => x.key === addPlaceKey);
+    if (!pl?.citizen) return;
+    const w = defaultLinkWindow(iso, slotsForDate(pl.creneaux, iso)[0]);
+    setLinkFrom(w.from);
+    setLinkTo(w.to);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addPlaceKey, iso, places]);
   const depotGeo = geo[DEPOT.address];
 
   /* ---------- coordinates ---------- */
@@ -919,6 +943,11 @@ export default function PlanningPage() {
     const kg = parseFloat(linkKg.replace(",", "."));
     if (!(kg > 0) || kg > 25) return showToast("Indique un poids entre 1 et 25 kg (au-delà, lance deux Links).");
     if (!linkFrom || !linkTo || linkTo <= linkFrom) return showToast("Indique une plage horaire valide.");
+    const nowD = new Date();
+    if (iso < isoDate(nowD)) return showToast("Ce jour est passé : un Link ne peut pas être lancé dans le passé.");
+    if (iso === isoDate(nowD) && new Date(`${iso}T${linkFrom}`).getTime() - 10 * 60000 <= nowD.getTime()) {
+      return showToast("L'heure de début est déjà passée (ou trop proche) : les Linkers ne verraient pas ce Link. Choisis un horaire plus tard.");
+    }
     const { error } = await supabase.from("links").insert({
       city_id: cityId, partner_id: place.partnerId, status: "proposee", kg_estime: kg, is_fresh: false, mode_required: "walk",
       window_date: iso, window_from: linkFrom, window_to: linkTo, denree: "Collecte à la demande",
@@ -1803,12 +1832,7 @@ export default function PlanningPage() {
             {!ro && (
             <div className="mt-1 flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-3">
               <span className="text-[12.5px] font-bold text-[var(--navy)]">Ajouter un point à la tournée</span>
-              <select value={addPlaceKey} onChange={(e) => {
-                setAddPlaceKey(e.target.value);
-                const pl = places.find((x) => x.key === e.target.value);
-                const sl = pl?.citizen ? slotsForDate(pl.creneaux, iso)[0] : undefined;
-                if (sl?.open) { setLinkFrom(sl.open.slice(0, 5)); if (sl.close) setLinkTo(sl.close.slice(0, 5)); }
-              }} className={`${inputCls} !w-auto min-w-[220px] flex-1`}>
+              <select value={addPlaceKey} onChange={(e) => setAddPlaceKey(e.target.value)} className={`${inputCls} !w-auto min-w-[220px] flex-1`}>
                 {places.map((p) => (
                   <option key={p.key} value={p.key}>
                     {p.name} — {p.kind === "dropoff" ? "dépose" : p.kind === "stock" ? (p.direction === "entree" ? "dépose au stock" : "prise au stock") : p.citizen ? "🚶 lancer un Link citoyen" : "collecte"}

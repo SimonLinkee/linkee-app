@@ -48,37 +48,10 @@ export default function LinkerAccueilPage() {
   const dayTitle = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   return (
     <div className="flex flex-col gap-3 pb-4">
-      <div className="flex items-center justify-between">
-        <h1 className="font-display text-[22px] leading-none font-black text-[var(--navy)]">📍 Links citoyens aujourd&apos;hui</h1>
-        <div className="flex rounded-[40px] bg-[var(--track)] p-1">
-          {(["map", "list"] as const).map((v) => (
-            <button key={v} type="button" onClick={() => setView(v)} className={`rounded-[40px] px-3 py-1.5 text-[13px] font-bold ${view === v ? "bg-[var(--card)] shadow" : "text-[var(--slate)]"}`}>
-              {v === "map" ? "🗺️" : "☰"}
-            </button>
-          ))}
-        </div>
-      </div>
-      <p className="-mt-1 text-[12px] font-semibold text-[var(--slate)]">
-        <span className="capitalize">{dayTitle}</span> · {todayList.length} à prendre · {linker.transport === "velo" ? "🚲 Vélo" : "🚶 À pied"}{linker.cold_ok ? " · 🧊 frais OK" : ""} · du plus proche au plus loin
-      </p>
-
-      {loading ? (
-        <p className="py-10 text-center text-[13px] text-[var(--slate)]">Chargement des Links…</p>
-      ) : todayList.length === 0 ? (
-        <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-6 text-center text-[13px] font-semibold text-[var(--slate)]">
-          Aucun Link à prendre aujourd&apos;hui. {laterList.length > 0 ? "Les Links des prochains jours sont plus bas." : "Tu seras prévenu dès qu'un partenaire en demande un."}
-        </p>
-      ) : view === "map" ? (
-        <PointsMap points={points} selectedId={null} onSelect={(id) => (window.location.href = `/linker/link/${id}`)} height={380} />
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          {todayList.map(({ link: r, dist }) => <LinkRow key={r.id} r={r} dist={dist} showDay={false} />)}
-        </div>
-      )}
-
-      {mine.length > 0 && (
-        <div className="mt-2 flex flex-col gap-2">
-          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">Mes Links à venir ({mine.length})</h2>
+      <div className="flex flex-col gap-2">
+        <h1 className="font-display text-[22px] leading-none font-black text-[var(--navy)]">🟢 Mes Links prévus{mine.length > 0 ? ` (${mine.length})` : ""}</h1>
+        <p className="-mt-0.5 text-[12px] font-semibold text-[var(--slate)]">Ceux où tu es déjà positionné : tu n&apos;as plus qu&apos;à y aller.</p>
+        {mine.length === 0 && <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-4 text-center text-[13px] font-semibold text-[var(--slate)]">Aucun Link prévu pour toi. Prends-en un dans « À prendre » plus bas.</p>}
           {mine.map((r) => {
             const tel = (r.beneficiary_contacts ?? []).find((c) => c.tel)?.tel;
             const telPartner = (r.partner_contacts ?? []).find((c) => c.tel)?.tel;
@@ -116,12 +89,41 @@ export default function LinkerAccueilPage() {
               </div>
             );
           })}
+      </div>
+
+      <div className="mt-3 border-t-2 border-[var(--border)] pt-3" />
+      <div className="flex items-center justify-between">
+        <h1 className="font-display text-[22px] leading-none font-black text-[var(--navy)]">🟠 À prendre aujourd&apos;hui</h1>
+        <div className="flex rounded-[40px] bg-[var(--track)] p-1">
+          {(["map", "list"] as const).map((v) => (
+            <button key={v} type="button" onClick={() => setView(v)} className={`rounded-[40px] px-3 py-1.5 text-[13px] font-bold ${view === v ? "bg-[var(--card)] shadow" : "text-[var(--slate)]"}`}>
+              {v === "map" ? "🗺️" : "☰"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="-mt-1 text-[12px] font-semibold text-[var(--slate)]">
+        <span className="capitalize">{dayTitle}</span> · {todayList.length} à prendre — touche un Link pour te positionner · {linker.transport === "velo" ? "🚲 Vélo" : "🚶 À pied"}{linker.cold_ok ? " · 🧊 frais OK" : ""} · du plus proche au plus loin
+      </p>
+
+      {loading ? (
+        <p className="py-10 text-center text-[13px] text-[var(--slate)]">Chargement des Links…</p>
+      ) : todayList.length === 0 ? (
+        <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-6 text-center text-[13px] font-semibold text-[var(--slate)]">
+          Aucun Link à prendre aujourd&apos;hui (un Link dont l&apos;heure de début est passée n&apos;est plus proposé). {laterList.length > 0 ? "Les Links des prochains jours sont plus bas." : "Tu seras prévenu dès qu'un partenaire en demande un."}
+        </p>
+      ) : view === "map" ? (
+        <PointsMap points={points} selectedId={null} onSelect={(id) => (window.location.href = `/linker/link/${id}`)} height={380} />
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          {todayList.map(({ link: r, dist }) => <LinkRow key={r.id} r={r} dist={dist} showDay={false} />)}
         </div>
       )}
 
       {laterList.length > 0 && (
         <div className="mt-2 flex flex-col gap-2">
-          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">À prendre les jours suivants ({laterList.length})</h2>
+          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">🟠 À prendre les jours suivants ({laterList.length})</h2>
+          <p className="-mt-1 text-[12px] font-semibold text-[var(--slate)]">Pas sur la carte (réservée à aujourd&apos;hui). Touche un Link pour te positionner.</p>
           {laterList.map(({ link: r, dist }) => <LinkRow key={r.id} r={r} dist={dist} showDay />)}
         </div>
       )}
