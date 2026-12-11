@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useState } from "react";
 import { CH, type CharKey } from "@/lib/linker/characters";
-import { useLinkerBoard } from "@/lib/linker/useLinkerBoard";
+import { useLinkerBoard, type BoardLink } from "@/lib/linker/useLinkerBoard";
 import type { ClickPoint } from "@/components/PointsMap";
 
 const PointsMap = dynamic(() => import("@/components/PointsMap"), { ssr: false, loading: () => <div className="flex h-[380px] items-center justify-center text-[13px] text-[var(--slate)]">Chargement de la carte…</div> });
@@ -12,18 +12,44 @@ const PointsMap = dynamic(() => import("@/components/PointsMap"), { ssr: false, 
 const fmtWin = (r: { window_from: string; window_to: string }) => `${r.window_from.slice(0, 5)} – ${r.window_to.slice(0, 5)}`;
 const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 
+const localIso = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+function LinkRow({ r, dist, showDay }: { r: BoardLink["link"]; dist: number | null; showDay: boolean }) {
+  return (
+    <Link href={`/linker/link/${r.id}`} className="flex items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3">
+      <span className="flex h-12 w-12 flex-none items-center justify-center rounded-[14px] text-[22px]" style={{ background: r.is_fresh ? "#e0f4f7" : "#fff3c4" }}>
+        {r.is_fresh ? "🧊" : r.kg_estime > 25 ? "🚗" : "🎒"}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-display text-[16px] font-extrabold text-[var(--navy)]">{r.partner_name}</span>
+        <span className="block text-[12px] font-semibold text-[var(--slate)]">{showDay ? `${fmtDay(r.window_date)} · ` : ""}{fmtWin(r)} · {r.kg_estime} kg</span>
+      </span>
+      {dist != null && (
+        <span className="text-right">
+          <span className="block font-display text-[17px] font-black" style={{ color: "#eb6834" }}>{dist.toFixed(1)} km</span>
+          <span className="block text-[10.5px] font-bold text-[var(--good)]">+1 level</span>
+        </span>
+      )}
+    </Link>
+  );
+}
+
 export default function LinkerAccueilPage() {
   const { ready, linker, loading, available: withDist, taken, mine, done } = useLinkerBoard();
   const [view, setView] = useState<"map" | "list">("map");
+  const today = localIso();
+  const todayList = withDist.filter((x) => x.link.window_date <= today); // à prendre aujourd'hui (la carte ne montre QUE ceux-là)
+  const laterList = withDist.filter((x) => x.link.window_date > today).sort((a, b) => a.link.window_date.localeCompare(b.link.window_date) || a.link.window_from.localeCompare(b.link.window_from)); // les jours suivants : liste, jamais sur la carte
 
-  const points: ClickPoint[] = withDist.filter((x) => x.g).map((x) => ({ id: x.link.id, lat: x.g!.lat, lng: x.g!.lng, label: x.link.partner_name ?? "Link", sub: `${fmtWin(x.link)} · ${x.link.kg_estime} kg`, color: x.link.is_fresh ? "#4fc1d6" : x.link.kg_estime > 25 ? "#2a78d6" : "#ff9a3c" }));
+  const points: ClickPoint[] = todayList.filter((x) => x.g).map((x) => ({ id: x.link.id, lat: x.g!.lat, lng: x.g!.lng, label: x.link.partner_name ?? "Link", sub: `${fmtWin(x.link)} · ${x.link.kg_estime} kg`, color: x.link.is_fresh ? "#4fc1d6" : x.link.kg_estime > 25 ? "#2a78d6" : "#ff9a3c" }));
 
   if (!ready || !linker) return <p className="py-10 text-center text-[14px] font-semibold text-[var(--slate)]">Chargement…</p>;
 
+  const dayTitle = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   return (
     <div className="flex flex-col gap-3 pb-4">
       <div className="flex items-center justify-between">
-        <h1 className="font-display text-[24px] leading-none font-black text-[var(--navy)]">📍 Links près de moi</h1>
+        <h1 className="font-display text-[22px] leading-none font-black text-[var(--navy)]">📍 Links citoyens aujourd&apos;hui</h1>
         <div className="flex rounded-[40px] bg-[var(--track)] p-1">
           {(["map", "list"] as const).map((v) => (
             <button key={v} type="button" onClick={() => setView(v)} className={`rounded-[40px] px-3 py-1.5 text-[13px] font-bold ${view === v ? "bg-[var(--card)] shadow" : "text-[var(--slate)]"}`}>
@@ -33,36 +59,20 @@ export default function LinkerAccueilPage() {
         </div>
       </div>
       <p className="-mt-1 text-[12px] font-semibold text-[var(--slate)]">
-        {withDist.length} à prendre · {linker.transport === "velo" ? "🚲 Vélo" : "🚶 À pied"}{linker.cold_ok ? " · 🧊 frais OK" : ""} · du plus proche au plus loin
+        <span className="capitalize">{dayTitle}</span> · {todayList.length} à prendre · {linker.transport === "velo" ? "🚲 Vélo" : "🚶 À pied"}{linker.cold_ok ? " · 🧊 frais OK" : ""} · du plus proche au plus loin
       </p>
 
       {loading ? (
         <p className="py-10 text-center text-[13px] text-[var(--slate)]">Chargement des Links…</p>
-      ) : withDist.length === 0 ? (
-        <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-8 text-center text-[13px] font-semibold text-[var(--slate)]">
-          Aucun Link à prendre pour l&apos;instant. Reviens plus tard : tu seras prévenu dès qu&apos;un partenaire en demande un.
+      ) : todayList.length === 0 ? (
+        <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-6 text-center text-[13px] font-semibold text-[var(--slate)]">
+          Aucun Link à prendre aujourd&apos;hui. {laterList.length > 0 ? "Les Links des prochains jours sont plus bas." : "Tu seras prévenu dès qu'un partenaire en demande un."}
         </p>
       ) : view === "map" ? (
-        <PointsMap points={points} selectedId={null} onSelect={(id) => (window.location.href = `/linker/link/${id}`)} height={420} />
+        <PointsMap points={points} selectedId={null} onSelect={(id) => (window.location.href = `/linker/link/${id}`)} height={380} />
       ) : (
         <div className="flex flex-col gap-2.5">
-          {withDist.map(({ link: r, dist }) => (
-            <Link key={r.id} href={`/linker/link/${r.id}`} className="flex items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3">
-              <span className="flex h-12 w-12 flex-none items-center justify-center rounded-[14px] text-[22px]" style={{ background: r.is_fresh ? "#e0f4f7" : "#fff3c4" }}>
-                {r.is_fresh ? "🧊" : r.kg_estime > 25 ? "🚗" : "🎒"}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-display text-[16px] font-extrabold text-[var(--navy)]">{r.partner_name}</span>
-                <span className="block text-[12px] font-semibold text-[var(--slate)]">{fmtDay(r.window_date)} · {fmtWin(r)} · {r.kg_estime} kg</span>
-              </span>
-              {dist != null && (
-                <span className="text-right">
-                  <span className="block font-display text-[17px] font-black" style={{ color: "#eb6834" }}>{dist.toFixed(1)} km</span>
-                  <span className="block text-[10.5px] font-bold text-[var(--good)]">+1 level</span>
-                </span>
-              )}
-            </Link>
-          ))}
+          {todayList.map(({ link: r, dist }) => <LinkRow key={r.id} r={r} dist={dist} showDay={false} />)}
         </div>
       )}
 
@@ -82,6 +92,13 @@ export default function LinkerAccueilPage() {
               <span className="mt-1 block text-[11.5px] font-bold text-[#eb6834]">Voir la fiche et les contacts →</span>
             </Link>
           ))}
+        </div>
+      )}
+
+      {laterList.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">À prendre les jours suivants ({laterList.length})</h2>
+          {laterList.map(({ link: r, dist }) => <LinkRow key={r.id} r={r} dist={dist} showDay />)}
         </div>
       )}
 
