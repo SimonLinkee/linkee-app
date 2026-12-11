@@ -505,8 +505,9 @@ export default function DistributionsPage() {
     await load();
   }
   // Reprend ce qui a été DÉPOSÉ à ce point de distribution (arrêt de dépose du Planning, réalisé) le jour de la distribution, ou la veille
-  // (dayOffset = -1), avec les quantités réellement laissées (dépose partielle comprise). Les collectes du jour qui sont parties
-  // ailleurs (autres associations, reste du camion) ne sont PAS reprises ; le responsable ajuste ensuite à ce qui a été distribué.
+  // (dayOffset = -1), avec les quantités réellement laissées (dépose partielle comprise). Le jour même, les collectes parties ailleurs
+  // (autres associations, reste du camion) ne sont PAS reprises ; la veille, le reste du camion (collecté, déposé nulle part) est ajouté,
+  // car le camion garde parfois des produits pour le lendemain. Le responsable ajuste ensuite à ce qui a été distribué.
   async function prefillFromDay(dayOffset = 0) {
     if (!draft || !cityId) return;
     const target = new Date(draft.date + "T12:00:00");
@@ -521,6 +522,27 @@ export default function DistributionsPage() {
       .eq("source", "planning")
       .eq("kind", "dropoff");
     const items = ((data ?? []) as unknown as { id: string; collecte_items: { denree: string | null; name: string | null; kg: number | string; source_collecte_id: string | null }[] | null }[]).flatMap((c) => c.collecte_items ?? []);
+    // la veille : on ajoute aussi ce qui est resté dans le camion (collecté la veille, déposé nulle part), à ajuster ensuite
+    if (dayOffset < 0) {
+      type It = { denree: string | null; name: string | null; kg: number | string; source_collecte_id: string | null };
+      const day = isoOf(target);
+      const [pk, dp] = await Promise.all([
+        supabase.from("collectes").select("id,collecte_items!collecte_id(denree,name,kg)").eq("city_id", cityId).eq("scheduled_date", day).eq("status", "collecte").eq("source", "planning").in("kind", ["partner", "exceptionnel", "demande_client"]),
+        supabase.from("collectes").select("collecte_items!collecte_id(denree,name,kg,source_collecte_id)").eq("city_id", cityId).eq("scheduled_date", day).eq("status", "collecte").eq("source", "planning").in("kind", ["dropoff", "stock"]),
+      ]);
+      const key = (src: string, it: { denree: string | null; name: string | null }) => `${src}|${(it.name || it.denree || "").toLowerCase()}`;
+      const gone = new Map<string, number>();
+      for (const c of (dp.data ?? []) as unknown as { collecte_items: It[] | null }[]) for (const it of c.collecte_items ?? []) if (it.source_collecte_id) gone.set(key(it.source_collecte_id, it), (gone.get(key(it.source_collecte_id, it)) ?? 0) + (Number(it.kg) || 0));
+      for (const c of (pk.data ?? []) as unknown as { id: string; collecte_items: { denree: string | null; name: string | null; kg: number | string }[] | null }[]) {
+        for (const it of c.collecte_items ?? []) {
+          const k = key(c.id, it);
+          const used = Math.min(gone.get(k) ?? 0, Number(it.kg) || 0);
+          gone.set(k, (gone.get(k) ?? 0) - used);
+          const left = Math.round(((Number(it.kg) || 0) - used) * 100) / 100;
+          if (left > 0.001) items.push({ denree: it.denree, name: it.name, kg: left, source_collecte_id: c.id });
+        }
+      }
+    }
     if (!items.length) return setMsg(`Aucune dépose réalisée à ce point le ${target.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}${dayOffset === 0 ? " pour l'instant" : " (la veille de cette distribution)"}.`);
     const lines = await linesFromItems(items);
     edit((d) => ({ ...d, lines: [...d.lines, ...lines] }));
