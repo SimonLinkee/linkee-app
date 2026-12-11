@@ -8,7 +8,6 @@ import BetaNote from "@/components/BetaNote";
 import CharSvg from "@/components/linker/CharSvg";
 import { CH, characterSVG, type CharKey } from "@/lib/linker/characters";
 import { stageOf } from "@/lib/linker/gamification";
-import { DEFAULT_EUR_PER_KG } from "@/lib/stats";
 
 type Profile = { full_name: string | null; phone: string | null };
 type LinkRow = {
@@ -130,7 +129,6 @@ export default function MobileLinksPage() {
                 const lp = linker ? first(linker.profiles) : null;
                 const st = STATUS_UI[l.status] ?? STATUS_UI.proposee;
                 const kg = Number(l.weight_actual ?? l.kg_estime) || 0;
-                const auto = Math.round(kg * DEFAULT_EUR_PER_KG * 100) / 100;
                 return (
                   <div key={l.id} className="rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3.5">
                     <div className="flex items-start justify-between gap-2">
@@ -165,10 +163,10 @@ export default function MobileLinksPage() {
                         step="0.01"
                         defaultValue={l.don_value ?? ""}
                         onBlur={(e) => saveDonValue(l.id, e.target.value)}
-                        placeholder={String(auto)}
+                        placeholder="€"
                         className="h-8 w-[84px] rounded-[9px] border border-[var(--border)] bg-[var(--input-bg)] px-2 text-[12px] font-bold text-[var(--navy)] outline-none focus:border-[var(--turquoise)]"
                       />
-                      €{l.don_value == null && <span className="text-[10.5px] font-medium text-[var(--muted)]">(auto : {auto} €)</span>}
+                      €{l.don_value == null && <span className="text-[10.5px] font-medium text-[var(--muted)]">(sans valeur)</span>}
                     </label>
                   </div>
                 );

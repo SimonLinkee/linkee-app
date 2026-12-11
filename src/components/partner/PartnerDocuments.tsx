@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { DOC_ACCEPT, DOC_SELECT, fmtSize, openDocument, uploadDocument, type DocRow } from "@/lib/documents";
 import { fmtEuro, type CerfaStatus } from "@/lib/cerfa";
 import { signedUrls } from "@/lib/photos";
+import DocLinkCollectes from "@/components/partner/DocLinkCollectes";
 
 type CollecteLite = { id: string; scheduled_date: string; source: string; status: string };
 type Owner = { partnerId: string; beneficiaryId?: undefined } | { partnerId?: undefined; beneficiaryId: string };
@@ -38,6 +39,8 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, donEna
   const [msg, setMsg] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [linkDocId, setLinkDocId] = useState<string | null>(null); // document dont on relie les collectes (panneau ouvert)
+  const [linkCounts, setLinkCounts] = useState<Record<string, number>>({}); // nombre de collectes reliées par document
 
   async function load() {
     const { data: auth } = await supabase.auth.getUser();
@@ -52,6 +55,13 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, donEna
     const rows = (d.data ?? []) as unknown as DocRow[];
     setDocs(rows);
     setCollectes((c.data ?? []) as CollecteLite[]);
+    if (owner.partnerId && rows.length) {
+      // collectes reliées à chaque document (silencieux tant que la migration 113 n'est pas passée)
+      const dc = await supabase.from("document_collectes").select("document_id").in("document_id", rows.map((x) => x.id));
+      const counts: Record<string, number> = {};
+      for (const r of (dc.data ?? []) as { document_id: string }[]) counts[r.document_id] = (counts[r.document_id] ?? 0) + 1;
+      setLinkCounts(counts);
+    }
     setLoading(false);
     // vignettes des photos de collecte (réservées à l'équipe, coffre privé)
     const photos = rows.filter((x) => x.category === "photo_collecte" && x.bucket === "collecte-photos");
@@ -148,8 +158,10 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, donEna
           const canDelete = (role === "admin" || d.source === role) && !lockedStatus && !readOnly && d.category !== "photo_collecte";
           const donAmt = d.don_amount != null ? Number(d.don_amount) : null;
           const col = donAmt != null ? null : collecteLabel(d.collecte_id);
+          const canLink = role === "admin" && !!owner.partnerId && !readOnly && d.category !== "photo_collecte";
           return (
-            <div key={d.id} className={`flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-3 ${lockedStatus ? "opacity-60" : ""}`}>
+            <div key={d.id}>
+            <div className={`flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-3 ${lockedStatus ? "opacity-60" : ""}`}>
               <span className="flex h-9 w-9 flex-none items-center justify-center rounded-[10px] bg-[var(--track)] text-[var(--slate)]">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
                   <path d="M7 3 H14 L19 8 V21 H7 Z" />
@@ -167,6 +179,7 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, donEna
                   {d.team_only && <span className="rounded-[40px] bg-[var(--track)] px-2 py-px text-[10.5px] font-bold text-[var(--slate)]">🔒 Équipe uniquement</span>}
                   {d.category === "fichier_arret" && d.doc_date && <span className="rounded-[40px] bg-[var(--good-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--good)]">Arrêt du {fmtDay(d.doc_date)}</span>}
                   {col && <span className="rounded-[40px] bg-[var(--good-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--good)]">{col}</span>}
+                  {(linkCounts[d.id] ?? 0) > 0 && <span className="rounded-[40px] bg-[var(--good-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--good)]">📄 {linkCounts[d.id]} collecte{linkCounts[d.id] > 1 ? "s" : ""} reliée{linkCounts[d.id] > 1 ? "s" : ""}</span>}
                   {donAmt != null && (
                     <span className="rounded-[40px] bg-[var(--good-bg)] px-2 py-px text-[10.5px] font-bold text-[var(--good)]">
                       Justificatif · {fmtEuro(donAmt)}{d.doc_date ? ` · collecte du ${fmtDay(d.doc_date)}` : ""}
@@ -187,11 +200,27 @@ export default function PartnerDocuments({ role, cerfa, readOnly = false, donEna
               <button type="button" onClick={() => openDocument(supabase, d.storage_path, d.bucket).catch((e) => setMsg((e as Error).message))} className="flex-none rounded-[40px] border-[1.5px] border-[var(--border)] px-3 py-1.5 text-[12px] font-bold text-[var(--navy)] hover:border-[var(--turquoise)] hover:text-[var(--turquoise)]">
                 Télécharger
               </button>
+              {canLink && (
+                <button type="button" onClick={() => setLinkDocId(linkDocId === d.id ? null : d.id)} className="flex-none rounded-[40px] border-[1.5px] border-[var(--turquoise)] px-3 py-1.5 font-display text-[12px] font-bold text-[var(--navy)]">
+                  Relier à des collectes
+                </button>
+              )}
               {canDelete && (
                 <button type="button" title="Supprimer" onClick={() => remove(d)} className="flex h-8 w-8 flex-none items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[var(--slate)] hover:border-[var(--critical)] hover:bg-[var(--critical-bg)] hover:text-[var(--critical)]">
                   ×
                 </button>
               )}
+            </div>
+            {canLink && linkDocId === d.id && (
+              <DocLinkCollectes
+                docId={d.id}
+                docName={d.name}
+                partnerId={owner.partnerId!}
+                defaultAmount={donAmt}
+                onClose={() => setLinkDocId(null)}
+                onSaved={() => { setLinkDocId(null); setOk("Collectes reliées : la valeur du don de chaque collecte est mise à jour."); void load(); }}
+              />
+            )}
             </div>
           );
   };

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { compressImage, signedUrls } from "@/lib/photos";
 import { CANCEL_PHONE, canCancelCollecte } from "@/lib/cancelCollecte";
-import { CAT_LABELS, CO2_SOURCE, DEFAULT_EUR_PER_KG, SUBCAT_SELECT, buildEvo, isCollectKind, isoOf, rse, subMap, summarize, type CatKey, type StatRow, type SubCat } from "@/lib/stats";
+import { CAT_LABELS, CO2_SOURCE, SUBCAT_SELECT, buildEvo, isCollectKind, isoOf, rse, subMap, summarize, type CatKey, type StatRow, type SubCat } from "@/lib/stats";
 import PartnerCerfa from "@/components/partner/PartnerCerfa";
 import EntityActivity from "@/components/admin/EntityActivity";
 import NotificationBell from "@/components/NotificationBell";
@@ -578,7 +578,7 @@ export default function EspacePartenairePage() {
     const mine = linkRows.filter((l) => l.partner_id === siteKey && l.status === "livree" && l.window_date >= fromIso && l.window_date <= toIso);
     const all = linkRows.filter((l) => l.partner_id === siteKey && l.status !== "annulee" && l.window_date >= fromIso && l.window_date <= toIso);
     const kg = mine.reduce((s, l) => s + (Number(l.weight_actual ?? l.kg_estime) || 0), 0);
-    const don = mine.reduce((s, l) => s + (l.don_value != null ? Number(l.don_value) : (Number(l.weight_actual ?? l.kg_estime) || 0) * DEFAULT_EUR_PER_KG), 0);
+    const don = mine.reduce((s, l) => s + (l.don_value != null ? Number(l.don_value) : 0), 0);
     return { count: all.length, kg: Math.round(kg * 10) / 10, don: Math.round(don * 100) / 100 };
   }
   const dash = periodStats(gran);
@@ -948,7 +948,7 @@ export default function EspacePartenairePage() {
                 <span className="h-px flex-1 bg-[var(--border)]" />
               </div>
               <p className="mb-3 text-[12px] text-[var(--slate)]">
-                Mise à jour à chaque collecte validée ({dash.periodLabel.toLowerCase()}).{dash.customShare > 0 ? ` ${dash.customShare} % du volume est valorisé avec vos prix unitaires, le reste à ${DEFAULT_EUR_PER_KG} €/kg.` : ` Valeur calculée à ${DEFAULT_EUR_PER_KG} €/kg.${showValo ? " Renseignez vos prix dans l'onglet « Valorisation »." : ""}`}
+                Mise à jour à chaque collecte validée ({dash.periodLabel.toLowerCase()}).{dash.customShare > 0 ? ` ${dash.customShare} % du volume porte une valeur du don (vos prix unitaires ou la valeur déclarée).` : ` Aucune valeur n'est estimée au kilo.${showValo ? " Renseignez vos prix dans l'onglet « Valorisation » ou la valeur de vos dons." : ""}`}
               </p>
               <div className="mb-4 grid grid-cols-2 gap-3.5 lg:grid-cols-3">
                 <Tile label="Valeur des dons" value={`${fmtNum(dashR.don)} €`} />

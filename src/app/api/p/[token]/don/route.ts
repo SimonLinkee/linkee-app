@@ -90,5 +90,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     ({ error } = await admin.from("partner_declarations").insert({ ...row, note: [row.note, `Valeur déclarée : ${value} €`].filter(Boolean).join(" · ") }));
   }
   if (error) return NextResponse.json({ error: "Déclaration non enregistrée, réessayez dans un instant." }, { status: 500 });
+  // partenaire en mode « BL / Valeur » : la valeur qu'il déclare devient la valeur du don de la collecte concernée
+  if (hasValue && collecteId) {
+    const pm = await admin.from("partners").select("valuation_mode").eq("id", p.id).maybeSingle();
+    if ((pm.data as { valuation_mode?: string } | null)?.valuation_mode === "bl") {
+      await admin.from("collectes").update({ don_value: value }).eq("id", collecteId).eq("partner_id", p.id);
+    }
+  }
   return NextResponse.json({ ok: true });
 }

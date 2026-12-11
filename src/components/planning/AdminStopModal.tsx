@@ -27,6 +27,7 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
   const [rows, setRows] = useState<Row[]>([{ denree: "", sub: "", qty: "" }]);
   const [subs, setSubs] = useState<SubCat[]>([]);
   const [valueOverride, setValueOverride] = useState(""); // valeur du don saisie à la main ("" = calcul automatique)
+  const [blMode, setBlMode] = useState(false); // partenaire en mode « BL / Valeur » : la valeur se saisit ici (ou vient d'un BL relié), pas de calcul par la grille
   const [stock, setStock] = useState<StockItem[]>([]);
   const [stockCounts, setStockCounts] = useState<Record<string, number>>({});
   const [drops, setDrops] = useState<DropItem[]>([]);
@@ -51,6 +52,17 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
       const existing = rec?.collecte_items ?? [];
       setExistingPhotos(rec?.photo_paths ?? []);
       if (current === "annule" && rec?.motif) setMotif(rec.motif);
+      if (isPickup) {
+        // mode de valorisation du partenaire + valeur déjà enregistrée sur la collecte (saisie ou venue d'un BL) — tolère l'absence de la migration 113
+        const [pm, dv] = await Promise.all([
+          stop.partnerId ? supabase.from("partners").select("valuation_mode").eq("id", stop.partnerId).maybeSingle() : Promise.resolve({ data: null }),
+          supabase.from("collectes").select("don_value").eq("id", stop.id).maybeSingle(),
+        ]);
+        const isBl = (pm.data as { valuation_mode?: string } | null)?.valuation_mode === "bl";
+        setBlMode(isBl);
+        const dvv = (dv.data as { don_value?: number | string | null } | null)?.don_value;
+        if (dvv != null && Number(dvv) >= 0 && current === "collecte") setValueOverride(String(Math.round(Number(dvv) * 100) / 100));
+      }
       if (current === "collecte" && isPickup && existing.length) {
         setRows(existing.map((it) => ({ denree: it.denree ?? "", note: it.denree === "Autres" ? it.name ?? "" : "", sub: it.subcategory_id ?? "", qty: it.subcategory_id && it.quantity != null ? String(it.quantity) : String(Number(it.kg)) })));
       }
@@ -223,7 +235,7 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
           };
         });
         // valeur saisie à la main : répartie sur les lignes au prorata de leur valeur calculée (ou de leur poids)
-        if (valueOverride.trim() !== "") {
+        if (!blMode && valueOverride.trim() !== "") {
           const manual = parseFloat(valueOverride.replace(",", "."));
           if (!Number.isFinite(manual) || manual < 0) throw new Error("La valeur du don saisie n'est pas un montant valide.");
           const weights = filled.map((r) => itemValue({ kg: rowKg(r)!, subcategory_id: r.sub || null, quantity: parseFloat(r.qty.replace(",", ".")) }, subMap(subs)).value);
@@ -239,7 +251,9 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
       }
       const photoPaths: string[] = [...existingPhotos];
       for (const f of files) photoPaths.push(await uploadPrivatePhoto(supabase, `${cityId}/${stop.id}`, f));
-      const { error } = await supabase.from("collectes").update({ status: "collecte", motif: null, photos_count: photoPaths.length, photo_paths: photoPaths, done_at: new Date().toISOString(), ...(newMovementId ? { stock_movement_id: newMovementId } : {}) }).eq("id", stop.id);
+      const blValue = blMode && isPickup ? (valueOverride.trim() !== "" && Number.isFinite(parseFloat(valueOverride.replace(",", "."))) ? Math.round(parseFloat(valueOverride.replace(",", ".")) * 100) / 100 : null) : undefined;
+      if (blValue != null && blValue < 0) throw new Error("La valeur du don saisie n'est pas un montant valide.");
+      const { error } = await supabase.from("collectes").update({ status: "collecte", motif: null, ...(blValue !== undefined ? { don_value: blValue } : {}), photos_count: photoPaths.length, photo_paths: photoPaths, done_at: new Date().toISOString(), ...(newMovementId ? { stock_movement_id: newMovementId } : {}) }).eq("id", stop.id);
       if (error) {
         if (newMovementId) await supabase.rpc("undo_stock_movement", { p_id: newMovementId }); // pas de ligne de stock sans arrêt validé
         throw new Error(error.message);
@@ -399,9 +413,11 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
             </div>
             <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border-[1.5px] border-[var(--good)] bg-[var(--good-bg)] px-4 py-2.5">
               <div className="min-w-0">
-                <div className="text-[12px] font-semibold text-[var(--navy)]">Valeur totale du don</div>
+                <div className="text-[12px] font-semibold text-[var(--navy)]">{blMode ? "Valeur du don (BL / Cerfa)" : "Valeur totale du don"}</div>
                 <div className="text-[11px] text-[var(--slate)]">
-                  {valueOverride.trim() !== "" ? (
+                  {blMode ? (
+                    "Valeur du BL ou déclarée par le partenaire — laisse vide si tu ne la connais pas encore (collecte « sans valeur »)"
+                  ) : valueOverride.trim() !== "" ? (
                     <>
                       Saisie à la main · calcul auto : {fmtEur(donValue)} ·{" "}
                       <button type="button" onClick={() => setValueOverride("")} className="font-bold text-[var(--turquoise)] underline">revenir au calcul</button>
@@ -418,7 +434,8 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
                   step="0.01"
                   inputMode="decimal"
                   aria-label="Valeur totale du don en euros"
-                  value={valueOverride.trim() !== "" ? valueOverride : (Math.round(donValue * 100) / 100).toString()}
+                  value={blMode || valueOverride.trim() !== "" ? valueOverride : (Math.round(donValue * 100) / 100).toString()}
+                  placeholder={blMode ? "—" : undefined}
                   onChange={(e) => setValueOverride(e.target.value)}
                   className="w-full rounded-[10px] border-[1.5px] border-[var(--border)] bg-[var(--card)] py-1.5 pr-7 pl-2.5 text-right font-display text-[18px] font-black text-[var(--navy)] tabular-nums outline-none focus:border-[var(--turquoise)]"
                 />

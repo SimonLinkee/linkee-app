@@ -20,7 +20,6 @@ const DENREE_TO_KEY: Record<string, CatKey> = Object.fromEntries(CAT_KEYS.map((k
 export type Unit = "kg" | "unite" | "litre";
 export const UNIT_LABEL: Record<Unit, string> = { kg: "kg", unite: "unité", litre: "litre" };
 export type SubCat = { id: string; partner_id: string; category: string; name: string; unit_price: number | null; unit: Unit; unit_weight_kg: number | null; barem_id?: string | null; hidden?: boolean };
-export const DEFAULT_EUR_PER_KG = 8; // value of a donation when the partner has no price for the item
 export const SUBCAT_SELECT = "id,partner_id,category,name,unit_price,unit,unit_weight_kg,barem_id,hidden";
 export const subMap = (list: SubCat[]) => new Map(list.map((s) => [s.id, s]));
 
@@ -55,7 +54,8 @@ export function mergeBareme(partnerCategory: string, baremes: Bareme[], subs: Su
 type ItemLike = { kg: number | string; subcategory_id?: string | null; quantity?: number | string | null; value_snapshot?: number | string | null };
 
 /** Value in € of one weighed line: its frozen value if one was recorded at entry time (value_snapshot — the
- * historical figure never changes afterwards), else the partner's current price, else 8 €/kg. */
+ * historical figure never changes afterwards), else the partner's current price. Sans prix connu : 0 € et
+ * `custom: false` (« sans valeur ») — plus aucune valeur par défaut au kilo. */
 export function itemValue(it: ItemLike, subs: Map<string, SubCat>): { value: number; custom: boolean } {
   const kg = Number(it.kg) || 0;
   if (it.value_snapshot != null) return { value: Number(it.value_snapshot), custom: true };
@@ -64,8 +64,11 @@ export function itemValue(it: ItemLike, subs: Map<string, SubCat>): { value: num
     const qty = sub.unit === "kg" ? kg : it.quantity != null && Number(it.quantity) > 0 ? Number(it.quantity) : sub.unit === "litre" ? kg : null;
     if (qty != null) return { value: qty * Number(sub.unit_price), custom: true };
   }
-  return { value: kg * DEFAULT_EUR_PER_KG, custom: false };
+  return { value: 0, custom: false };
 }
+
+/** Mode de valorisation d'un partenaire : « grille » (prix unitaires × quantités) ou « bl » (valeur issue des BL / Cerfa, saisie par collecte). */
+export type ValuationMode = "grille" | "bl";
 
 /** Weight in kg for a quantity typed in the sub-category's unit (1 litre = 1 kg, units use the unit weight). */
 export function kgFromQuantity(qty: number, unit: Unit, unitWeightKg: number | null): number | null {
@@ -73,9 +76,12 @@ export function kgFromQuantity(qty: number, unit: Unit, unitWeightKg: number | n
   return unitWeightKg && unitWeightKg > 0 ? Math.round(qty * unitWeightKg * 1000) / 1000 : null;
 }
 
-type Rel = { name: string; category: string | null };
+type Rel = { name: string; category: string | null; valuation_mode?: ValuationMode | null };
 export type StatRow = {
+  id?: string;
   city_id?: string;
+  /** valeur du don de cette collecte (saisie ou venue d'un document) : prime sur la grille ; vide en mode « bl » = sans valeur */
+  don_value?: number | string | null;
   scheduled_date: string;
   kind: string;
   status: string;
@@ -85,14 +91,17 @@ export type StatRow = {
   partners: Rel | Rel[] | null;
   collecte_items: { denree: string | null; kg: number | string; subcategory_id?: string | null; quantity?: number | string | null; unit?: string | null; value_snapshot?: number | string | null }[] | null;
 };
-export const STAT_SELECT = "city_id,scheduled_date,kind,status,motif,source,partner_id,partners(name,category),collecte_items!collecte_id(denree,kg,subcategory_id,quantity,unit,value_snapshot)";
+export const STAT_SELECT = "id,city_id,scheduled_date,kind,status,motif,source,partner_id,don_value,partners(name,category,valuation_mode),collecte_items!collecte_id(denree,kg,subcategory_id,quantity,unit,value_snapshot)";
 
 export type Summary = {
   volume: number;
-  /** value of the donations in €: partner prices where known, 8 €/kg otherwise */
+  /** value of the donations in €: grille de produits ou valeur saisie / documents ; jamais d'estimation au kilo */
   don: number;
-  /** share (0-100) of the weight valued with the partner's own prices */
+  /** share (0-100) of the weight that carries a value */
   customShare: number;
+  /** collectes validées sans valeur du don (ni prix dans la grille, ni valeur saisie) */
+  sansValeur: number;
+  sansValeurRows: { id: string; partnerId: string; partner: string; date: string; kg: number; mode: ValuationMode }[];
   collectes: number;
   ok: number;
   annulees: number;
@@ -112,6 +121,7 @@ export function summarize(rows: StatRow[], subs: Map<string, SubCat> = new Map()
   let volume = 0;
   let don = 0;
   let customKg = 0;
+  const sansValeurRows: Summary["sansValeurRows"] = [];
   let ok = 0;
   let annulees = 0;
   const kgByCat = Object.fromEntries(CAT_KEYS.map((k) => [k, 0])) as Record<CatKey, number>;
@@ -131,15 +141,28 @@ export function summarize(rows: StatRow[], subs: Map<string, SubCat> = new Map()
     ok++;
     const p = first(r.partners);
     let kg = 0;
+    let colValue = 0;
+    let colPricedKg = 0;
+    const mode: ValuationMode = p?.valuation_mode === "bl" ? "bl" : "grille";
+    const manual = r.don_value != null ? Number(r.don_value) : null; // valeur de la collecte (saisie / document) : prime sur la grille
     for (const it of r.collecte_items ?? []) {
       const v = Number(it.kg) || 0;
       kg += v;
       const key = it.denree ? DENREE_TO_KEY[it.denree] : undefined;
       if (key) kgByCat[key] += v;
-      const val = itemValue(it, subs);
-      don += val.value;
-      if (val.custom) customKg += v;
+      if (manual == null && mode === "grille") {
+        const val = itemValue(it, subs);
+        colValue += val.value;
+        if (val.custom) colPricedKg += v;
+      }
     }
+    if (manual != null) {
+      colValue = manual;
+      colPricedKg = kg;
+    }
+    don += colValue;
+    customKg += colPricedKg;
+    if (!(colValue > 0)) sansValeurRows.push({ id: r.id ?? "", partnerId: r.partner_id ?? "", partner: p?.name ?? "Partenaire", date: r.scheduled_date, kg: Math.round(kg * 10) / 10, mode });
     volume += kg;
     byDay[r.scheduled_date] = (byDay[r.scheduled_date] ?? 0) + kg;
     const pid = r.partner_id ?? "?";
@@ -154,6 +177,8 @@ export function summarize(rows: StatRow[], subs: Map<string, SubCat> = new Map()
     volume: Math.round(volume * 10) / 10,
     don: Math.round(don * 100) / 100,
     customShare: volume ? Math.round((customKg / volume) * 100) : 0,
+    sansValeur: sansValeurRows.length,
+    sansValeurRows: sansValeurRows.sort((a, b) => b.date.localeCompare(a.date)),
     collectes,
     ok,
     annulees,
@@ -188,7 +213,7 @@ export function buildEvo(byDay: Record<string, number>, from: Date, to: Date, ma
 // ---- RSE formulas (same as the Linkee "bilan RSE" slide model) ----
 export const CO2_SOURCE = "Estimation, source : FAO 2013";
 export function rse(kg: number, donValue?: number) {
-  const don = donValue ?? kg * DEFAULT_EUR_PER_KG; // partner prices when known
+  const don = donValue ?? 0; // jamais d'estimation au kilo : sans valeur renseignée, on ne compte rien
   return {
     kg,
     don,

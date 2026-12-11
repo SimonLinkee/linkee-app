@@ -61,7 +61,7 @@ async function sendEntry(supabase: SupabaseClient, e: OutboxEntry, names: Record
   if (!p.resume) {
     const upd = await supabase
       .from("collectes")
-      .update({ status: p.status, motif: p.motif ?? null, photos_count: p.photosCount ?? 0, photo_paths: p.photoPaths ?? [], done_at: p.doneAt, logisticien_id: e.userId })
+      .update({ status: p.status, motif: p.motif ?? null, photos_count: p.photosCount ?? 0, photo_paths: p.photoPaths ?? [], done_at: p.doneAt, logisticien_id: e.userId, ...(p.donValue != null ? { don_value: p.donValue } : {}) })
       .eq("id", p.stopId);
     if (isNetworkError(upd.error)) return "network";
     if (upd.error) throw new Error(upd.error.message);

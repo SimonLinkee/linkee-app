@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { BAREME_SELECT, CAT_KEYS, CAT_LABELS, DEFAULT_EUR_PER_KG, SUBCAT_SELECT, UNIT_LABEL, mergeBareme, type Bareme, type EffectiveSubCat, type SubCat, type Unit } from "@/lib/stats";
+import { BAREME_SELECT, CAT_KEYS, CAT_LABELS, SUBCAT_SELECT, UNIT_LABEL, mergeBareme, type Bareme, type EffectiveSubCat, type SubCat, type Unit } from "@/lib/stats";
 
 const CAT_COLOR = ["var(--cat-1)", "var(--cat-2)", "var(--cat-3)", "var(--cat-4)", "var(--cat-5)"];
 const inputCls = "w-full rounded-[10px] border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] px-2.5 py-2 text-[13px] font-medium text-[var(--navy)] outline-none focus:border-[var(--turquoise)]";
@@ -10,7 +10,7 @@ const inputCls = "w-full rounded-[10px] border-[1.5px] border-[var(--border)] bg
 /** "Valorisation RSE": reprend le barème par défaut du type de partenaire (modifiable/masquable par item, avec
  * retour à la valeur par défaut) et permet d'ajouter des sous-catégories propres à ce partenaire. Un prix
  * modifié ne s'applique qu'aux prochaines collectes — l'historique reste figé (valeur enregistrée sur chaque ligne). */
-export default function PartnerValuation({ partnerId, category }: { partnerId: string; category: string }) {
+export default function PartnerValuation({ partnerId, category, canSetMode = false }: { partnerId: string; category: string; canSetMode?: boolean }) {
   const supabase = useMemo(() => createClient(), []);
   const [subs, setSubs] = useState<SubCat[]>([]);
   const [baremes, setBaremes] = useState<Bareme[]>([]);
@@ -18,8 +18,22 @@ export default function PartnerValuation({ partnerId, category }: { partnerId: s
   const [adding, setAdding] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [mode, setMode] = useState<"grille" | "bl">("grille");
+
+  async function setValuationMode(m: "grille" | "bl") {
+    const prev = mode;
+    setMode(m);
+    const { error } = await supabase.from("partners").update({ valuation_mode: m }).eq("id", partnerId);
+    if (error) {
+      setMode(prev);
+      return setMsg("Mode de valorisation non enregistré : " + error.message + " (la migration 113 est-elle passée ?)");
+    }
+    flash();
+  }
 
   async function load() {
+    const pm = await supabase.from("partners").select("valuation_mode").eq("id", partnerId).maybeSingle();
+    if (pm.data && (pm.data as { valuation_mode?: string }).valuation_mode === "bl") setMode("bl");
     const [s, b] = await Promise.all([
       supabase.from("partner_subcategories").select(SUBCAT_SELECT).eq("partner_id", partnerId).order("created_at"),
       supabase.from("category_baremes").select(BAREME_SELECT).eq("partner_category", category).order("created_at"),
@@ -103,8 +117,25 @@ export default function PartnerValuation({ partnerId, category }: { partnerId: s
 
   return (
     <div>
+      {canSetMode && (
+        <div className="mb-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+          <div className="mb-2 text-[12px] font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Valorisation RSE de ce partenaire</div>
+          <div className="flex flex-wrap gap-2">
+            {([
+              ["grille", "Grille de référence", "Prix unitaires par type de produit × quantités collectées. Rien à saisir à chaque collecte."],
+              ["bl", "BL / Valeur", "La valeur vient des BL ou des Cerfa : déclarée par le partenaire, ou saisie par le logisticien / l'admin, collecte par collecte (ou via un document relié à plusieurs collectes)."],
+            ] as const).map(([k, label, hint]) => (
+              <button key={k} type="button" onClick={() => setValuationMode(k)} className={`min-w-[220px] flex-1 rounded-xl border-[1.5px] px-3.5 py-2.5 text-left ${mode === k ? "border-[var(--navy-deep)] bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[var(--border)] bg-[var(--card)] text-[var(--navy)]"}`}>
+                <span className="block text-[13px] font-bold">{mode === k ? "● " : "○ "}{label}</span>
+                <span className={`mt-0.5 block text-[11.5px] leading-[1.4] ${mode === k ? "opacity-85" : "text-[var(--slate)]"}`}>{hint}</span>
+              </button>
+            ))}
+          </div>
+          {mode === "bl" && <p className="mt-2 text-[11.5px] text-[var(--slate)]">En mode « BL / Valeur », la grille ci-dessous n&apos;est pas utilisée pour le bilan RSE : une collecte sans valeur saisie est comptée « sans valeur ».</p>}
+        </div>
+      )}
       <p className="mb-3 text-[12.5px] leading-[1.5] text-[var(--slate)]">
-        Reprend la <strong className="text-[var(--navy)]">valeur des dons par défaut</strong> du type de partenaire ({category || "aucun type"}). Modifie un prix ou un poids moyen pour ce partenaire précis (il s&apos;affiche alors comme <strong className="text-[var(--navy)]">personnalisé</strong>, avec un retour possible à la valeur par défaut) ou ajoute une sous-catégorie propre à ce partenaire. Une modification ne s&apos;applique qu&apos;aux prochaines collectes : l&apos;historique garde sa valeur d&apos;origine. Sans prix, le calcul par défaut reste {DEFAULT_EUR_PER_KG} € / kg.
+        Reprend la <strong className="text-[var(--navy)]">valeur des dons par défaut</strong> du type de partenaire ({category || "aucun type"}). Modifie un prix ou un poids moyen pour ce partenaire précis (il s&apos;affiche alors comme <strong className="text-[var(--navy)]">personnalisé</strong>, avec un retour possible à la valeur par défaut) ou ajoute une sous-catégorie propre à ce partenaire. Une modification ne s&apos;applique qu&apos;aux prochaines collectes : l&apos;historique garde sa valeur d&apos;origine. Un produit sans prix n&apos;a aucune valeur : rien n&apos;est estimé au kilo.
       </p>
       <div className={`mb-2 text-[11.5px] font-semibold text-[var(--good)] transition-opacity ${saved ? "opacity-100" : "opacity-0"}`}>Modifications enregistrées</div>
       {msg && <div className="mb-3 rounded-xl bg-[var(--critical-bg)] px-3.5 py-2.5 text-[12.5px] font-semibold text-[var(--critical)]">{msg}</div>}
@@ -121,7 +152,7 @@ export default function PartnerValuation({ partnerId, category }: { partnerId: s
                 <span className="text-[11.5px] text-[var(--slate)]">{list.length} sous-catégorie{list.length > 1 ? "s" : ""}</span>
               </div>
               <div className="px-4 py-2">
-                {list.length === 0 && <p className="py-2 text-[12px] text-[var(--slate)]">Aucune sous-catégorie : les produits de cette catégorie sont valorisés à {DEFAULT_EUR_PER_KG} €/kg.</p>}
+                {list.length === 0 && <p className="py-2 text-[12px] text-[var(--slate)]">Aucune sous-catégorie : les produits de cette catégorie n'ont pas de valeur tant qu'aucun prix n'est renseigné.</p>}
                 {list.map((s) => (
                   <div key={s.id} className="border-b border-[var(--border)] py-2.5 last:border-none">
                     <div className="mb-1 flex items-center gap-2">

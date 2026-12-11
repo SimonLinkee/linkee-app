@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import SansValeurPanel from "@/components/admin/SansValeurPanel";
 import { createClient } from "@/lib/supabase/client";
 import { useCity } from "@/components/admin/CityContext";
 import EntityActivity from "@/components/admin/EntityActivity";
 import BetaBadge from "@/components/BetaBadge";
 import { canAdminCity } from "@/lib/roles";
-import { CAT_KEYS, CAT_LABELS, CO2_SOURCE, DEFAULT_EUR_PER_KG, STAT_SELECT, SUBCAT_SELECT, buildEvo, isoOf, rse, subMap, summarize, type CatKey, type StatRow, type SubCat, type Summary } from "@/lib/stats";
+import { CAT_KEYS, CAT_LABELS, CO2_SOURCE, STAT_SELECT, SUBCAT_SELECT, buildEvo, isoOf, rse, subMap, summarize, type CatKey, type StatRow, type SubCat, type Summary } from "@/lib/stats";
 
 type Gran = "jour" | "semaine" | "mois" | "custom";
 type EvoPoint = { l: string; v: number };
@@ -192,7 +193,8 @@ export default function DashboardPage() {
   const [activeBeneficiaryId, setActiveBeneficiaryId] = useState("");
   const [beneficiaryOpts, setBeneficiaryOpts] = useState<PartnerOpt[]>([]);
   const [depot, setDepot] = useState<{ volume: number; count: number; denrees: { k: string; kg: number; pct: number }[] } | null>(null);
-  const [linkKpi, setLinkKpi] = useState<{ count: number; kg: number; don: number }>({ count: 0, kg: 0, don: 0 });
+  const [linkKpi, setLinkKpi] = useState<{ count: number; kg: number; don: number; sansValeur: number }>({ count: 0, kg: 0, don: 0, sansValeur: 0 });
+  const [reloadTick, setReloadTick] = useState(0);
   function pickPartner(id: string) {
     setActivePartnerId(id);
     if (id) setActiveBeneficiaryId("");
@@ -270,9 +272,9 @@ export default function DashboardPage() {
       const mine = rows.filter((l) => l.status !== "annulee");
       const delivered = mine.filter((l) => l.status === "livree");
       const kg = delivered.reduce((s, l) => s + (Number(l.weight_actual ?? l.kg_estime) || 0), 0);
-      // valeur du don : celle renseignée manuellement (don_value) écrase le calcul automatique (kg × prix par défaut), pour ce Link uniquement
-      const don = delivered.reduce((s, l) => s + (l.don_value != null ? Number(l.don_value) : (Number(l.weight_actual ?? l.kg_estime) || 0) * DEFAULT_EUR_PER_KG), 0);
-      setLinkKpi({ count: mine.length, kg: Math.round(kg * 10) / 10, don: Math.round(don * 100) / 100 });
+      // valeur du don : uniquement celle renseignée pour le Link (don_value) ; sans valeur renseignée, rien n'est estimé
+      const don = delivered.reduce((s, l) => s + (l.don_value != null ? Number(l.don_value) : 0), 0);
+      setLinkKpi({ count: mine.length, kg: Math.round(kg * 10) / 10, don: Math.round(don * 100) / 100, sansValeur: delivered.filter((l) => !(Number(l.don_value) > 0)).length });
     })();
     return () => {
       cancelled = true;
@@ -330,7 +332,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [supabase, gran, fromKey, toKey, activePartnerId]);
+  }, [supabase, gran, fromKey, toKey, activePartnerId, reloadTick]);
 
   // courbe « volumes distribués » : poids des produits des distributions clôturées (pas de lien avec un partenaire précis)
   useEffect(() => {
@@ -367,7 +369,7 @@ export default function DashboardPage() {
 
   const activePartner = partnerOpts.find((p) => p.id === activePartnerId);
   const activeBeneficiary = beneficiaryOpts.find((b) => b.id === activeBeneficiaryId);
-  const c: Summary = cur ?? { volume: 0, don: 0, customShare: 0, collectes: 0, ok: 0, annulees: 0, taux: 0, denrees: CAT_KEYS.map((k) => ({ k, kg: 0, pct: 0 })), partners: [], motifs: [], byDay: {} };
+  const c: Summary = cur ?? { volume: 0, don: 0, customShare: 0, sansValeur: 0, sansValeurRows: [], collectes: 0, ok: 0, annulees: 0, taux: 0, denrees: CAT_KEYS.map((k) => ({ k, kg: 0, pct: 0 })), partners: [], motifs: [], byDay: {} };
   const okPct = c.collectes ? Math.round((c.ok / c.collectes) * 100) : 0;
   const delta = prev && prev.volume > 0 ? Math.round(((c.volume - prev.volume) / prev.volume) * 100) : null;
   const ring = 2 * Math.PI * 21;
@@ -680,8 +682,9 @@ export default function DashboardPage() {
         </div>
         <p className="-mt-2 mb-4 text-[12.5px] text-[var(--slate)]">
           Recalculé en direct à partir des collectes validées et des Links citoyens livrés sur la période.
-          {c.volume > 0 && c.customShare > 0 ? ` ${c.customShare} % du volume est valorisé au prix propre du partenaire, le reste à ${DEFAULT_EUR_PER_KG} €/kg.` : ` Valeur des dons calculée à ${DEFAULT_EUR_PER_KG} €/kg par défaut (sauf valeur renseignée manuellement pour un Link).`}
+          {c.volume > 0 ? ` ${c.customShare} % du volume porte une valeur du don (grille de produits, BL ou valeur saisie) ; le reste n'est pas valorisé.` : " Aucune valeur n'est estimée au kilo : une collecte sans prix ni valeur saisie reste « sans valeur »."}
         </p>
+        <SansValeurPanel rows={c.sansValeurRows} linksSansValeur={linkKpi.sansValeur} onSaved={() => setReloadTick((n) => n + 1)} />
         <section className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
           {(() => {
             const r = rse(c.volume + linkKpi.kg, c.don + linkKpi.don);

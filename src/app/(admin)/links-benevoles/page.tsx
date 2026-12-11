@@ -8,7 +8,6 @@ import BetaNote from "@/components/BetaNote";
 import CharSvg from "@/components/linker/CharSvg";
 import { CH, characterSVG, type CharKey } from "@/lib/linker/characters";
 import { computeOutfit, stageOf, type Mode, type StyleKey } from "@/lib/linker/gamification";
-import { DEFAULT_EUR_PER_KG } from "@/lib/stats";
 import { canAdminCity } from "@/lib/roles";
 
 const ORANGE = "#eb6834";
@@ -102,7 +101,7 @@ export default function LinksBenevolesAdminPage() {
 
   const donTotal = links
     .filter((l) => l.status === "livree")
-    .reduce((s, l) => { const kg = Number(l.weight_actual ?? l.kg_estime) || 0; return s + (l.don_value != null ? Number(l.don_value) : kg * DEFAULT_EUR_PER_KG); }, 0);
+    .reduce((s, l) => { const kg = Number(l.weight_actual ?? l.kg_estime) || 0; return s + (l.don_value != null ? Number(l.don_value) : 0); }, 0);
   // délai entre la demande du Link et le moment où un Linker se positionne (ou est attribué)
   const delays = links.filter((l) => l.accepted_at).map((l) => (new Date(l.accepted_at!).getTime() - new Date(l.created_at).getTime()) / 60000).filter((d) => d >= 0).sort((a, b) => a - b);
   const avgDelay = delays.length ? delays.reduce((s, d) => s + d, 0) / delays.length : null;
@@ -183,7 +182,6 @@ export default function LinksBenevolesAdminPage() {
                 const linker = first(l.linkers);
                 const st = STATUS_UI[l.status] ?? STATUS_UI.proposee;
                 const kg = Number(l.weight_actual ?? l.kg_estime) || 0;
-                const auto = Math.round(kg * DEFAULT_EUR_PER_KG * 100) / 100;
                 return (
                   <div key={l.id} className="flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2">
                     <div className="flex items-center gap-3">
@@ -238,10 +236,10 @@ export default function LinksBenevolesAdminPage() {
                         step="0.01"
                         defaultValue={l.don_value ?? ""}
                         onBlur={(e) => saveDonValue(l.id, e.target.value)}
-                        placeholder={String(auto)}
+                        placeholder="€"
                         className="h-7 w-[76px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-1.5 text-[11.5px] font-bold text-[var(--navy)] outline-none focus:border-[var(--turquoise)]"
                       />
-                      €{l.don_value == null && <span className="text-[10px] font-medium text-[var(--muted)]">(auto : {auto} €)</span>}
+                      €{l.don_value == null && <span className="text-[10px] font-medium text-[var(--muted)]">(sans valeur)</span>}
                     </label>
                   </div>
                 );

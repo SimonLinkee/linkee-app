@@ -28,7 +28,7 @@ const RouteMap = dynamic(() => import("@/components/RouteMap"), {
 
 type Kind = "partner" | "dropoff" | "stock" | "exceptionnel" | "pause" | "dechetterie" | "mission";
 type ResultItem = { denree?: string; name?: string; stockName?: string; kg: number; from?: string; sourceId?: string; stockId?: string; colis?: number; subcategoryId?: string; quantity?: number; unit?: string; valueSnapshot?: number };
-type StopResult = { items?: ResultItem[]; totalKg?: number; photos?: number; photoPaths?: string[]; motif?: string };
+type StopResult = { items?: ResultItem[]; totalKg?: number; photos?: number; photoPaths?: string[]; motif?: string; donValue?: number | null };
 type ChecklistItem = { id: string; label: string };
 // copie de la journée gardée sur le téléphone (mode hors ligne) : on peut rouvrir « Ma journée » sans réseau
 type Snapshot = {
@@ -304,6 +304,20 @@ function PhotoField({ previews, busy, onPick }: { previews: (string | null)[]; b
 function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; index: number; subs: SubCat[]; onDone: (r: StopResult, status: "collecte" | "annule") => void; onUpload: (stopId: string, file: File) => Promise<string | null> }) {
   const s = stops[index];
   const [pick, setPick] = useState<"collecte" | "annule" | null>(null);
+  // partenaire en mode « BL / Valeur » : le logisticien peut saisir la valeur du don (s'il la connaît) ; sans réseau ou avant la migration 113, on ignore
+  const [blMode, setBlMode] = useState(false);
+  const [donValue, setDonValue] = useState("");
+  useEffect(() => {
+    if (!s.partnerId || s.kind !== "partner") return;
+    let off = false;
+    createClient().from("partners").select("valuation_mode").eq("id", s.partnerId).maybeSingle().then(({ data }) => {
+      if (!off && (data as { valuation_mode?: string } | null)?.valuation_mode === "bl") {
+        setBlMode(true);
+        if (s.declared?.value && Number(s.declared.value) > 0) setDonValue(String(Math.round(Number(s.declared.value) * 100) / 100));
+      }
+    }, () => undefined);
+    return () => { off = true; };
+  }, [s.partnerId, s.kind, s.declared?.value]);
   // kg holds the typed quantity: kg, or the sub-category's unit (unité / litre) when one is chosen
   // si le partenaire a déclaré son don depuis son lien, ses quantités sont pré-remplies (à revalider ou corriger)
   const [rows, setRows] = useState<{ denree: string; kg: string; sub: string; note?: string }[]>(() =>
@@ -422,7 +436,9 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
       if (rows.some((r) => (r.denree && !r.kg) || (!r.denree && r.kg))) return setErrCollecte("Pour chaque denrée, choisissez le type ET indiquez le poids.");
       if (items.length < 1) return setErrCollecte("Choisissez au moins un type de denrée et son poids (étape 1).");
       if (photos < 1) return setErrCollecte("Ajoutez une photo (étape 2).");
-      finish({ items, totalKg: Math.round(items.reduce((sum, it) => sum + it.kg, 0) * 10) / 10, photos, photoPaths }, "collecte");
+      const dv = blMode && donValue.trim() !== "" ? Math.round(parseFloat(donValue.replace(",", ".")) * 100) / 100 : null;
+      if (dv != null && !(dv >= 0)) return setErrCollecte("La valeur du don n'est pas un montant valide.");
+      finish({ items, totalKg: Math.round(items.reduce((sum, it) => sum + it.kg, 0) * 10) / 10, photos, photoPaths, ...(dv != null ? { donValue: dv } : {}) }, "collecte");
     }
   }
 
@@ -659,6 +675,18 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
           <StepBlock n={2} title={s.kind === "dropoff" || s.stockIn || s.kind === "mission" ? "Photo (facultative)" : "Ajoutez une photo"} sub={s.kind === "mission" ? "Si vous le souhaitez, une photo de ce qui a été fait." : s.kind === "stock" && !s.stockIn ? "Une photo de ce que vous chargez suffit." : s.kind === "dropoff" || s.stockIn ? "Si vous le souhaitez, une photo de la dépose." : "Une seule photo suffit pour valider, quel que soit le nombre de denrées."}>
             <PhotoField previews={previews} busy={photoBusy} onPick={addPhoto} />
           </StepBlock>
+          {blMode && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border-[1.5px] border-[var(--good)] bg-[var(--good-bg)] px-4 py-2.5">
+              <div className="min-w-0">
+                <div className="text-[12px] font-semibold text-[var(--navy)]">Valeur du don (BL / Cerfa)</div>
+                <div className="text-[11px] text-[var(--slate)]">Si vous la connaissez. Sinon laissez vide : l&apos;antenne la renseignera.</div>
+              </div>
+              <div className="relative w-[120px] flex-none">
+                <input type="number" min={0} step="0.01" inputMode="decimal" aria-label="Valeur du don en euros" value={donValue} onChange={(e) => setDonValue(e.target.value)} placeholder="—" className="w-full rounded-[10px] border-[1.5px] border-[var(--border)] bg-[var(--card)] py-1.5 pr-7 pl-2.5 text-right font-display text-[18px] font-black text-[var(--navy)] tabular-nums outline-none focus:border-[var(--turquoise)]" />
+                <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[13px] font-bold text-[var(--slate)]">€</span>
+              </div>
+            </div>
+          )}
           {errCollecte && <div className="rounded-xl bg-[var(--critical-bg)] px-3.5 py-2.5 text-[12.5px] font-semibold text-[var(--critical)]">{errCollecte}</div>}
           <button type="button" onClick={validateCollecte} className="min-h-[56px] rounded-[40px] bg-[var(--good)] px-4 py-3.5 font-display text-[16px] font-bold text-white">
             {s.kind === "stock" ? (s.stockIn ? "Valider la dépose au stock" : "Valider la sortie de stock") : s.kind === "dropoff" ? "Valider la dépose" : s.kind === "dechetterie" ? "Confirmer le passage" : s.kind === "mission" ? "Mission faite" : "Valider la collecte"}
@@ -1370,7 +1398,7 @@ export default function JourneePage() {
     }
     const { error } = await supabase
       .from("collectes")
-      .update({ status, motif: result.motif ?? null, photos_count: result.photos ?? 0, photo_paths: result.photoPaths ?? [], done_at: new Date().toISOString(), logisticien_id: userId, ...(movementId ? { stock_movement_id: movementId } : {}) })
+      .update({ status, motif: result.motif ?? null, photos_count: result.photos ?? 0, photo_paths: result.photoPaths ?? [], done_at: new Date().toISOString(), logisticien_id: userId, ...(result.donValue != null ? { don_value: result.donValue } : {}), ...(movementId ? { stock_movement_id: movementId } : {}) })
       .eq("id", s.id);
     if (error) {
       if (isNetworkError(error) && s.kind !== "stock" && !movementId) return await finishOffline(i, result, status); // le réseau a lâché en cours de route
@@ -1420,6 +1448,7 @@ export default function JourneePage() {
         motif: result.motif ?? null,
         photosCount: result.photos ?? 0,
         photoPaths: result.photoPaths ?? [],
+        donValue: result.donValue ?? null,
         doneAt: new Date().toISOString(),
         items: status === "collecte" ? itemRows(s.id, result) : [],
         result,

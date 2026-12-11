@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { BAREME_SELECT, CAT_KEYS, CAT_LABELS, DEFAULT_EUR_PER_KG, SUBCAT_SELECT, UNIT_LABEL, isCollectKind, itemValue, kgFromQuantity, mergeBareme, subMap, type Bareme, type SubCat, type Unit } from "@/lib/stats";
+import { BAREME_SELECT, CAT_KEYS, CAT_LABELS, SUBCAT_SELECT, UNIT_LABEL, isCollectKind, itemValue, kgFromQuantity, mergeBareme, subMap, type Bareme, type SubCat, type Unit } from "@/lib/stats";
 import { DOC_ACCEPT, DOC_SELECT, openDocument, uploadDocument, type DocRow } from "@/lib/documents";
 
 type Item = { id: string; denree: string | null; kg: number | string; subcategory_id: string | null; quantity: number | string | null; unit: string | null; value_snapshot: number | string | null };
@@ -305,7 +305,7 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
                         <button type="button" onClick={() => setFValue("")} className="font-bold text-[var(--turquoise)] underline">revenir au calcul</button>
                       </>
                     ) : kgResult != null ? (
-                      `${itemValue({ kg: kgResult, subcategory_id: sub?.id ?? null, quantity: qtyNum }, subsById).custom ? `Au prix de « ${sub?.name} »` : `Calcul par défaut : ${DEFAULT_EUR_PER_KG} € / kg`} — modifiable`
+                      `${itemValue({ kg: kgResult, subcategory_id: sub?.id ?? null, quantity: qtyNum }, subsById).custom ? `Au prix de « ${sub?.name} »` : "Pas de prix pour ce produit : indique la valeur du don ci-dessus"} — modifiable`
                     ) : (
                       "Renseigne la quantité"
                     )}
