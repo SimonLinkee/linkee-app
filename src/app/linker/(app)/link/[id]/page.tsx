@@ -8,6 +8,7 @@ import { geocode, toKm } from "@/lib/geocode";
 import { signedUrls } from "@/lib/photos";
 import { accessChips, fetchLinkerLinks, type LinkerLink, type PhoneContact } from "@/lib/linker/linkerLinks";
 
+const DENREES = ["Boulangerie", "Fruits et légumes", "Produits frais", "Secs", "Plats préparés", "Autres"];
 const fmtWin = (r: LinkerLink) => `${r.window_from.slice(0, 5)} – ${r.window_to.slice(0, 5)}`;
 const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 
@@ -37,7 +38,9 @@ export default function LinkFichePage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [weight, setWeight] = useState("");
+  // ce que le Linker a récupéré : une ligne par produit (denrée, nom libre, kg), comme sur l'appli du logisticien
+  type Line = { denree: string; name: string; kg: string };
+  const [lines, setLines] = useState<Line[]>([]);
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [confirmRelease, setConfirmRelease] = useState(false);
 
@@ -45,7 +48,11 @@ export default function LinkFichePage() {
     const all = await fetchLinkerLinks(supabase);
     const r = all.find((x) => x.id === params.id) ?? null;
     setRow(r);
-    setWeight((w) => w || (r ? String(r.kg_estime) : ""));
+    if (r && (r.status === "collectee" || r.status === "acceptee")) {
+      const own = await supabase.from("links").select("items").eq("id", r.id).maybeSingle();
+      const saved = (own.data as { items?: { denree: string; name: string; kg: number }[] | null } | null)?.items ?? [];
+      setLines((cur) => cur.length ? cur : saved.length ? saved.map((i) => ({ denree: i.denree, name: i.name ?? "", kg: String(i.kg) })) : [{ denree: DENREES.includes(r.denree ?? "") ? (r.denree as string) : "Boulangerie", name: "", kg: String(r.kg_estime) }]);
+    }
     setLoading(false);
     if (r?.photo_paths?.length) signedUrls(supabase, r.photo_paths).then((urls) => setPhotoUrls(urls.filter(Boolean)));
     if (r?.partner_address && r?.beneficiary_address) {
@@ -95,11 +102,16 @@ export default function LinkFichePage() {
     if (error) return setErr(error.message);
     load();
   }
+  const kgOf = (l: Line) => parseFloat(l.kg.replace(",", ".")) || 0;
+  const total = Math.round(lines.reduce((a, l) => a + kgOf(l), 0) * 100) / 100;
   async function deliver() {
-    const w = parseFloat(weight.replace(",", "."));
-    if (!w || w <= 0) return setErr("Indique le poids livré.");
+    const filled = lines.filter((l) => kgOf(l) > 0);
+    if (!filled.length) return setErr("Note au moins un produit avec son poids.");
+    const w = total;
     setBusy(true);
     setErr("");
+    const sv = await supabase.rpc("set_link_items", { p_link_id: row!.id, p_items: filled.map((l) => ({ denree: l.denree, name: l.name.trim(), kg: kgOf(l) })) });
+    if (sv.error) { setBusy(false); return setErr("Contenu non enregistré : " + sv.error.message + " (la migration 111 est-elle passée ?)"); }
     const { error } = await supabase.rpc("deliver_link", { p_link_id: row!.id, p_weight: w });
     setBusy(false);
     if (error) return setErr(error.message);
@@ -219,12 +231,24 @@ export default function LinkFichePage() {
 
         {mine && row.status === "collectee" && (
           <div className="mt-3 rounded-[16px] bg-[#fff7dd] p-3">
-            <div className="font-display text-[15px] font-extrabold text-[var(--navy)]">⚖️ Pèse ce que tu livres</div>
-            <div className="mt-2 flex items-center justify-center gap-3">
-              <button type="button" onClick={() => setWeight(String(Math.max(0, (parseFloat(weight) || 0) - 0.5)))} className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-white text-[22px] font-bold text-[var(--navy)] shadow">−</button>
-              <input value={weight} onChange={(e) => setWeight(e.target.value)} inputMode="decimal" className="w-[110px] rounded-[14px] border-2 border-[var(--border)] bg-white py-2 text-center font-display text-[26px] font-black text-[var(--navy)]" />
-              <button type="button" onClick={() => setWeight(String((parseFloat(weight) || 0) + 0.5))} className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-white text-[22px] font-bold text-[var(--navy)] shadow">+</button>
+            <div className="font-display text-[15px] font-extrabold text-[var(--navy)]">🧺 Note ce que tu as récupéré</div>
+            <p className="mt-0.5 text-[12px] font-semibold text-[var(--slate)]">Une ligne par produit : la catégorie, le nom (facultatif, ex. « pains spéciaux ») et le poids en kg.</p>
+            <div className="mt-2 flex flex-col gap-2">
+              {lines.map((l, i) => (
+                <div key={i} className="rounded-[14px] bg-white p-2.5 shadow">
+                  <div className="flex gap-2">
+                    <select value={l.denree} onChange={(e) => setLines((p) => p.map((x, k) => (k === i ? { ...x, denree: e.target.value } : x)))} className="min-h-[42px] min-w-0 flex-1 rounded-[12px] border-2 border-[var(--border)] bg-white px-2 text-[14px] font-bold text-[var(--navy)]">
+                      {DENREES.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                    <input value={l.kg} onChange={(e) => setLines((p) => p.map((x, k) => (k === i ? { ...x, kg: e.target.value } : x)))} inputMode="decimal" placeholder="kg" className="min-h-[42px] w-[84px] rounded-[12px] border-2 border-[var(--border)] bg-white px-2 text-center font-display text-[18px] font-black text-[var(--navy)]" />
+                    {lines.length > 1 && <button type="button" aria-label="Retirer cette ligne" onClick={() => setLines((p) => p.filter((_, k) => k !== i))} className="flex h-[42px] w-[42px] flex-none items-center justify-center rounded-[12px] bg-[var(--track)] text-[16px] font-bold text-[var(--slate)]">✕</button>}
+                  </div>
+                  <input value={l.name} onChange={(e) => setLines((p) => p.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} placeholder="Produit (facultatif) : pains spéciaux, tomates…" className="mt-2 min-h-[40px] w-full rounded-[12px] border-2 border-[var(--border)] bg-white px-3 text-[13.5px] font-semibold text-[var(--navy)]" />
+                </div>
+              ))}
             </div>
+            <button type="button" onClick={() => setLines((p) => [...p, { denree: "Boulangerie", name: "", kg: "" }])} className="mt-2 w-full rounded-[40px] border-2 border-dashed border-[var(--border)] py-2.5 text-[13.5px] font-bold text-[var(--navy)]">+ Ajouter un produit</button>
+            <div className="mt-2.5 text-center font-display text-[18px] font-black text-[var(--navy)]">Total : {total.toLocaleString("fr-FR")} kg</div>
             {err && <p className="mt-2 rounded-[12px] bg-[var(--critical-bg)] px-3 py-2 text-[12.5px] font-bold text-[var(--critical)]">{err}</p>}
             <button type="button" disabled={busy} onClick={deliver} className="mt-3 flex min-h-[52px] w-full items-center justify-center rounded-[40px] bg-[var(--good)] font-display text-[16px] font-bold text-white disabled:opacity-60">
               ✅ Livré à l&apos;association

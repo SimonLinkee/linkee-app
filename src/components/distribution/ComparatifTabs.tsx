@@ -21,7 +21,7 @@ type Rel<T> = T | T[] | null;
 const first = <T,>(v: Rel<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
 type Item = { id: string; denree: string | null; name: string | null; kg: number | string | null; quantity: number | string | null; unit: string | null };
 type Col = { id: string; status: string; kind: string; stock_direction?: string | null; label: string | null; partner_id: string | null; partners: Rel<{ name: string }>; collecte_items: Item[] | null };
-type LinkRow = { id: string; weight_actual: number | string | null; kg_estime: number | string | null; denree: string | null; partner_id: string | null; partners: Rel<{ name: string }> };
+type LinkRow = { id: string; items: { denree: string; name: string; kg: number }[] | null; weight_actual: number | string | null; kg_estime: number | string | null; denree: string | null; partner_id: string | null; partners: Rel<{ name: string }> };
 type Flat = { key: string; lot: string; donorId: string; cat: string; kg: number };
 
 const kgNum = (v: unknown) => Number(String(v ?? "").replace(",", ".")) || 0;
@@ -76,7 +76,7 @@ export default function ComparatifTabs({
     if (!cityId) return;
     const [c, l, n] = await Promise.all([
       supabase.from("collectes").select(COL_SELECT).eq("city_id", cityId).eq("source", "planning").eq("scheduled_date", date).in("kind", COLLECT_KINDS).neq("status", "annule").order("sort_order"),
-      supabase.from("links").select("id,weight_actual,kg_estime,denree,partner_id,partners(name)").eq("city_id", cityId).eq("status", "livree").eq("window_date", date),
+      supabase.from("links").select("id,items,weight_actual,kg_estime,denree,partner_id,partners(name)").eq("city_id", cityId).eq("status", "livree").eq("window_date", date),
       distributionId ? supabase.from("distribution_gap_notes").select("category,comment").eq("distribution_id", distributionId) : Promise.resolve({ data: [] as { category: string; comment: string }[], error: null }),
     ]);
     if (c.error) setErr("Chargement impossible : " + c.error.message);
@@ -107,7 +107,10 @@ export default function ComparatifTabs({
         if (kgNum(it.kg) > 0) out.push({ key: it.id, lot: c.id, donorId: c.partner_id ?? c.id, cat: (it.denree && DENREE_TO_CAT[it.denree]) || "Autre", kg: kgNum(it.kg) });
       }
     }
-    for (const l of links) out.push({ key: l.id, lot: l.id, donorId: l.partner_id ?? l.id, cat: (l.denree && DENREE_TO_CAT[l.denree]) || "Autre", kg: kgNum(l.weight_actual ?? l.kg_estime) });
+    for (const l of links) {
+      if ((l.items ?? []).length) l.items!.forEach((it, k) => out.push({ key: l.id + ":" + k, lot: l.id, donorId: l.partner_id ?? l.id, cat: DENREE_TO_CAT[it.denree] || "Autre", kg: kgNum(it.kg) }));
+      else out.push({ key: l.id, lot: l.id, donorId: l.partner_id ?? l.id, cat: (l.denree && DENREE_TO_CAT[l.denree]) || "Autre", kg: kgNum(l.weight_actual ?? l.kg_estime) });
+    }
     return out;
   }, [done, links]);
 
