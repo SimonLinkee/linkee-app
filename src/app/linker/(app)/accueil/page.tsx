@@ -81,6 +81,7 @@ export default function LinkerAccueilPage() {
           <h2 className="font-display text-[17px] font-black text-[var(--navy)]">Mes Links à venir ({mine.length})</h2>
           {mine.map((r) => {
             const tel = (r.beneficiary_contacts ?? []).find((c) => c.tel)?.tel;
+            const telPartner = (r.partner_contacts ?? []).find((c) => c.tel)?.tel;
             const cancelled = r.status === "annulee";
             return (
               <div key={r.id} className={`rounded-[18px] border-2 bg-[var(--card)] p-3 ${cancelled ? "border-[var(--critical)] opacity-80" : "border-[var(--good)]"}`}>
@@ -97,8 +98,11 @@ export default function LinkerAccueilPage() {
                   {r.team_note && !cancelled && <span className="mt-1 block rounded-[10px] bg-[#fff4c9] px-2.5 py-1.5 text-[12px] font-semibold text-[#5b4300]">💬 {r.team_note}</span>}
                   <span className="mt-1 block text-[11.5px] font-bold text-[#eb6834]">Voir la fiche et les contacts →</span>
                 </Link>
-                {tel && !cancelled && (
-                  <a href={`tel:${tel}`} className="mt-2 flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[14px] font-bold text-white">📞 Contacter {r.beneficiary_name ?? "l'association"}</a>
+                {!cancelled && (telPartner || tel) && (
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    {telPartner && <a href={`tel:${telPartner}`} className="flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[14px] font-bold text-white">📞 Appeler {r.partner_name} · don dispo ?</a>}
+                    {tel && <a href={`tel:${tel}`} className="flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[14px] font-bold text-white">📞 Contacter {r.beneficiary_name ?? "l'association"}</a>}
+                  </div>
                 )}
               </div>
             );

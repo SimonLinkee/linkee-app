@@ -128,6 +128,9 @@ export default function LinkFichePage() {
         </span>
         <h1 className="mt-2 font-display text-[24px] font-black text-[var(--navy)]">{row.partner_name}</h1>
         <p className="text-[13px] font-semibold text-[var(--slate)]">{row.partner_address}</p>
+        {mine && (row.status === "acceptee" || row.status === "collectee") && (row.partner_contacts ?? []).some((c) => c.tel) && (
+          <a href={`tel:${(row.partner_contacts ?? []).find((c) => c.tel)!.tel}`} className="mt-2 flex min-h-[46px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[15px] font-bold text-white">📞 Appeler {row.partner_name} · le don est-il dispo ?</a>
+        )}
         {mine && row.status === "annulee" && (
           <div className="mt-2 rounded-[14px] bg-[var(--critical-bg)] px-3.5 py-3 text-[13px] font-bold text-[var(--critical)]">❌ Ce Link a été annulé{row.motif ? ` : ${row.motif}` : "."}</div>
         )}
