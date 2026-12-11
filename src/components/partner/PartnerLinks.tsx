@@ -97,10 +97,10 @@ export default function PartnerLinks({ partnerId }: { partnerId: string }) {
     const match = await matchNearestOpenBeneficiary(supabase, info!.city_id, info!.address, date, start, end).catch(() => null);
     // au-delà de 25 kg : plusieurs passages en même temps (25 kg chacun au maximum, 3 au plus)
     const each = Math.round((vol / passages) * 10) / 10;
-    const rows = Array.from({ length: passages }, () => ({
+    const rows = Array.from({ length: passages }, (_, i) => ({
       city_id: info!.city_id, partner_id: partnerId, beneficiary_id: match?.id ?? null, status: "proposee",
       kg_estime: each, is_fresh: fresh, mode_required: "walk", window_date: date, window_from: start + ":00", window_to: end + ":00",
-      denree: denreeSummary, photo_paths: photoPaths,
+      denree: passages > 1 ? `${i + 1}/${passages} · ${denreeSummary}` : denreeSummary, photo_paths: photoPaths,
     }));
     const { error } = await supabase.from("links").insert(rows);
     setBusy(false);

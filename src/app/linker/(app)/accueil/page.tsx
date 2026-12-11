@@ -12,6 +12,9 @@ const PointsMap = dynamic(() => import("@/components/PointsMap"), { ssr: false, 
 const fmtWin = (r: { window_from: string; window_to: string }) => `${r.window_from.slice(0, 5)} – ${r.window_to.slice(0, 5)}`;
 const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 
+/** « 1/2 », « 2/2 » : Link coupé en plusieurs passages de 25 kg maximum */
+const partOf = (denree: string | null | undefined) => /^(\d+\/\d+)\b/.exec(denree ?? "")?.[1] ?? null;
+
 const localIso = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 function LinkRow({ r, dist, showDay }: { r: BoardLink["link"]; dist: number | null; showDay: boolean }) {
@@ -21,7 +24,7 @@ function LinkRow({ r, dist, showDay }: { r: BoardLink["link"]; dist: number | nu
         {r.is_fresh ? "🧊" : r.kg_estime > 25 ? "🚗" : "🎒"}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-display text-[16px] font-extrabold text-[var(--navy)]">{r.partner_name}</span>
+        <span className="block truncate font-display text-[16px] font-extrabold text-[var(--navy)]">{r.partner_name}{partOf(r.denree) && <span className="ml-1.5 rounded-[40px] bg-[#fff3c4] px-2 py-0.5 align-middle text-[11px] font-bold text-[#7a5a00]">{partOf(r.denree)}</span>}</span>
         <span className="block text-[12px] font-semibold text-[var(--slate)]">{showDay ? `${fmtDay(r.window_date)} · ` : ""}{fmtWin(r)} · {r.kg_estime} kg</span>
       </span>
       {dist != null && (
@@ -67,7 +70,7 @@ export default function LinkerAccueilPage() {
                 {/* une ligne par lieu : nom + adresse à gauche, bouton téléphone vert à droite */}
                 <div className="mt-1.5 flex items-center gap-2">
                   <Link href={`/linker/link/${r.id}`} className="min-w-0 flex-1">
-                    <span className="block truncate text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg</span></span>
+                    <span className="block truncate text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg{partOf(r.denree) ? ` · ${partOf(r.denree)}` : ""}</span></span>
                     {r.partner_address && <span className="block truncate text-[12px] font-semibold text-[var(--slate)]">{r.partner_address}</span>}
                   </Link>
                   {!cancelled && telPartner && <a href={`tel:${telPartner}`} aria-label={`Appeler ${r.partner_name ?? "le partenaire"}`} className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--turquoise)] text-[20px] text-[#04262e]">📞</a>}

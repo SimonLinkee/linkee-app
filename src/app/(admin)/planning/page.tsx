@@ -941,20 +941,24 @@ export default function PlanningPage() {
   async function launchLink(place: Place) {
     if (!cityId || !place.partnerId) return;
     const kg = parseFloat(linkKg.replace(",", "."));
-    if (!(kg > 0) || kg > 25) return showToast("Indique un poids entre 1 et 25 kg (au-delà, lance deux Links).");
+    if (!(kg > 0) || kg > 75) return showToast("Indique un poids entre 1 et 75 kg (au-delà de 25 kg, le Link est coupé en 1/2, 2/2…).");
     if (!linkFrom || !linkTo || linkTo <= linkFrom) return showToast("Indique une plage horaire valide.");
     const nowD = new Date();
     if (iso < isoDate(nowD)) return showToast("Ce jour est passé : un Link ne peut pas être lancé dans le passé.");
     if (iso === isoDate(nowD) && new Date(`${iso}T${linkFrom}`).getTime() - 10 * 60000 <= nowD.getTime()) {
       return showToast("L'heure de début est déjà passée (ou trop proche) : les Linkers ne verraient pas ce Link. Choisis un horaire plus tard.");
     }
-    const { error } = await supabase.from("links").insert({
-      city_id: cityId, partner_id: place.partnerId, status: "proposee", kg_estime: kg, is_fresh: false, mode_required: "walk",
-      window_date: iso, window_from: linkFrom, window_to: linkTo, denree: "Collecte à la demande",
-    });
+    // au-delà de 25 kg : plusieurs Links simultanés (25 kg maximum chacun), nommés 1/2, 2/2…
+    const n = Math.max(1, Math.ceil(kg / 25));
+    const each = Math.round((kg / n) * 10) / 10;
+    const rows = Array.from({ length: n }, (_, i) => ({
+      city_id: cityId, partner_id: place.partnerId, status: "proposee", kg_estime: each, is_fresh: false, mode_required: "walk",
+      window_date: iso, window_from: linkFrom, window_to: linkTo, denree: n > 1 ? `${i + 1}/${n} · Collecte à la demande` : "Collecte à la demande",
+    }));
+    const { error } = await supabase.from("links").insert(rows);
     if (error) return fail("Link non lancé", error.message);
-    setLinksRefresh((n) => n + 1);
-    showToast(`Link lancé pour ${place.name} : les Linkers de la ville sont prévenus (ou son Linker référent).`);
+    setLinksRefresh((x) => x + 1);
+    showToast(n > 1 ? `${n} Links lancés pour ${place.name} (${each} kg chacun, 1/${n} à ${n}/${n}) : les Linkers de la ville sont prévenus.` : `Link lancé pour ${place.name} : les Linkers de la ville sont prévenus (ou son Linker référent).`);
   }
 
   function addPlaceToTour() {
@@ -1845,6 +1849,7 @@ export default function PlanningPage() {
                   <input value={linkKg} onChange={(e) => setLinkKg(e.target.value)} inputMode="decimal" aria-label="Poids estimé en kg" className={`${inputCls} !w-[64px]`} /> kg
                   <input type="time" value={linkFrom} onChange={(e) => setLinkFrom(e.target.value)} aria-label="De" className={`${inputCls} !w-auto`} />
                   <input type="time" value={linkTo} onChange={(e) => setLinkTo(e.target.value)} aria-label="À" className={`${inputCls} !w-auto`} />
+                  {parseFloat(linkKg.replace(",", ".")) > 25 && (() => { const k = parseFloat(linkKg.replace(",", ".")); const n = Math.ceil(k / 25); return <span className="basis-full text-[11.5px] font-bold text-[#c2410c]">⚠️ Plus de 25 kg : {k > 75 ? "75 kg maximum par demande" : `${n} Links de ${Math.round((k / n) * 10) / 10} kg seront créés (1/${n} à ${n}/${n}), à prendre par ${n} Linkers`}.</span>; })()}
                 </span>
               )}
               <button type="button" onClick={addPlaceToTour} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[13px] font-bold text-[var(--panel-fg)]">
