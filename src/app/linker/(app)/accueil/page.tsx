@@ -90,20 +90,29 @@ export default function LinkerAccueilPage() {
                     <span className="font-display text-[15px] font-extrabold text-[var(--navy)]">{fmtDay(r.window_date)} · {fmtWin(r)}</span>
                     <span className="rounded-[40px] px-2.5 py-0.5 text-[11px] font-bold" style={cancelled ? { background: "var(--critical-bg)", color: "var(--critical)" } : { background: "var(--good-bg)", color: "var(--good)" }}>{cancelled ? "annulé" : r.status === "collectee" ? "récupéré" : "accepté"}</span>
                   </span>
-                  <span className="mt-1 block text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg</span></span>
-                  {r.partner_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.partner_address}</span>}
-                  {r.beneficiary_name && <span className="mt-1 block text-[13px] font-bold text-[var(--navy)]">🏠 Livrer à : {r.beneficiary_name}</span>}
-                  {r.beneficiary_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.beneficiary_address}</span>}
-                  {cancelled && r.motif && <span className="mt-1 block text-[12px] font-bold text-[var(--critical)]">{r.motif}</span>}
+                </Link>
+                {/* une ligne par lieu : nom + adresse à gauche, bouton téléphone vert à droite */}
+                <div className="mt-1.5 flex items-center gap-2">
+                  <Link href={`/linker/link/${r.id}`} className="min-w-0 flex-1">
+                    <span className="block truncate text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg</span></span>
+                    {r.partner_address && <span className="block truncate text-[12px] font-semibold text-[var(--slate)]">{r.partner_address}</span>}
+                  </Link>
+                  {!cancelled && telPartner && <a href={`tel:${telPartner}`} aria-label={`Appeler ${r.partner_name ?? "le partenaire"}`} className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[20px] text-white">📞</a>}
+                </div>
+                {(r.beneficiary_name || r.beneficiary_address) && (
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <Link href={`/linker/link/${r.id}`} className="min-w-0 flex-1">
+                      {r.beneficiary_name && <span className="block truncate text-[13px] font-bold text-[var(--navy)]">🏠 Livrer à : {r.beneficiary_name}</span>}
+                      {r.beneficiary_address && <span className="block truncate text-[12px] font-semibold text-[var(--slate)]">{r.beneficiary_address}</span>}
+                    </Link>
+                    {!cancelled && tel && <a href={`tel:${tel}`} aria-label={`Appeler ${r.beneficiary_name ?? "l'association"}`} className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[20px] text-white">📞</a>}
+                  </div>
+                )}
+                <Link href={`/linker/link/${r.id}`} className="mt-1 block">
+                  {cancelled && r.motif && <span className="block text-[12px] font-bold text-[var(--critical)]">{r.motif}</span>}
                   {r.team_note && !cancelled && <span className="mt-1 block rounded-[10px] bg-[#fff4c9] px-2.5 py-1.5 text-[12px] font-semibold text-[#5b4300]">💬 {r.team_note}</span>}
                   <span className="mt-1 block text-[11.5px] font-bold text-[#eb6834]">Voir la fiche et les contacts →</span>
                 </Link>
-                {!cancelled && (telPartner || tel) && (
-                  <div className="mt-2 flex flex-col gap-1.5">
-                    {telPartner && <a href={`tel:${telPartner}`} className="flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[14px] font-bold text-white">📞 Appeler {r.partner_name} · don dispo ?</a>}
-                    {tel && <a href={`tel:${tel}`} className="flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[14px] font-bold text-white">📞 Contacter {r.beneficiary_name ?? "l'association"}</a>}
-                  </div>
-                )}
               </div>
             );
           })}

@@ -126,11 +126,15 @@ export default function LinkFichePage() {
         <span className="inline-flex items-center gap-1.5 rounded-[40px] px-3 py-1 text-[11.5px] font-bold text-white" style={{ background: row.is_fresh ? "#4fc1d6" : row.kg_estime > 25 ? "#2a78d6" : "#ff9a3c" }}>
           {row.is_fresh ? "🧊 Collecte de frais" : row.kg_estime > 25 ? "🚗 Collecte voiture" : "🎒 Collecte sac à dos"}
         </span>
-        <h1 className="mt-2 font-display text-[24px] font-black text-[var(--navy)]">{row.partner_name}</h1>
-        <p className="text-[13px] font-semibold text-[var(--slate)]">{row.partner_address}</p>
-        {mine && (row.status === "acceptee" || row.status === "collectee") && (row.partner_contacts ?? []).some((c) => c.tel) && (
-          <a href={`tel:${(row.partner_contacts ?? []).find((c) => c.tel)!.tel}`} className="mt-2 flex min-h-[46px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[15px] font-bold text-white">📞 Appeler {row.partner_name} · le don est-il dispo ?</a>
-        )}
+        <div className="mt-2 flex items-center gap-2.5">
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display text-[24px] leading-tight font-black text-[var(--navy)]">{row.partner_name}</h1>
+            <p className="text-[13px] font-semibold text-[var(--slate)]">{row.partner_address}</p>
+          </div>
+          {mine && (row.status === "acceptee" || row.status === "collectee") && (row.partner_contacts ?? []).some((c) => c.tel) && (
+            <a href={`tel:${(row.partner_contacts ?? []).find((c) => c.tel)!.tel}`} aria-label={`Appeler ${row.partner_name ?? "le partenaire"}`} title="Appeler : le don est-il dispo ?" className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[22px] text-white">📞</a>
+          )}
+        </div>
         {mine && row.status === "annulee" && (
           <div className="mt-2 rounded-[14px] bg-[var(--critical-bg)] px-3.5 py-3 text-[13px] font-bold text-[var(--critical)]">❌ Ce Link a été annulé{row.motif ? ` : ${row.motif}` : "."}</div>
         )}
@@ -169,14 +173,18 @@ export default function LinkFichePage() {
 
         <div className="mt-3 rounded-[16px] bg-[#f4f8ff] p-3">
           <div className="text-[10.5px] font-bold tracking-[0.03em] text-[var(--blue,#2a78d6)] uppercase">🏠 Association de destination</div>
-          <div className="font-display text-[17px] font-extrabold text-[var(--navy)]">{row.beneficiary_name}</div>
-          <div className="text-[12.5px] font-semibold text-[var(--slate)]">{row.beneficiary_address}</div>
+          <div className="flex items-center gap-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="font-display text-[17px] leading-tight font-extrabold text-[var(--navy)]">{row.beneficiary_name}</div>
+              <div className="text-[12.5px] font-semibold text-[var(--slate)]">{row.beneficiary_address}</div>
+            </div>
+            {mine && (row.status === "acceptee" || row.status === "collectee") && (row.beneficiary_contacts ?? []).some((c) => c.tel) && (
+              <a href={`tel:${(row.beneficiary_contacts ?? []).find((c) => c.tel)!.tel}`} aria-label={`Appeler ${row.beneficiary_name ?? "l'association"}`} className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-[var(--good)] text-[22px] text-white">📞</a>
+            )}
+          </div>
           {dist != null && <div className="mt-1 text-[12px] font-bold text-[var(--navy)]">Trajet magasin → asso : {dist.toFixed(1)} km</div>}
           {row.beneficiary_address && (
             <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(row.beneficiary_address)}&travelmode=${linker?.transport === "velo" ? "bicycling" : "walking"}`} target="_blank" rel="noreferrer" className="mt-2 flex min-h-[42px] items-center justify-center gap-2 rounded-[40px] border-2 border-[var(--border)] bg-white px-3 font-display text-[14px] font-bold text-[var(--navy)]">🧭 Y aller</a>
-          )}
-          {mine && (row.status === "acceptee" || row.status === "collectee") && (row.beneficiary_contacts ?? []).some((c) => c.tel) && (
-            <a href={`tel:${(row.beneficiary_contacts ?? []).find((c) => c.tel)!.tel}`} className="mt-2 flex min-h-[46px] items-center justify-center gap-2 rounded-[40px] bg-[var(--good)] px-3 font-display text-[15px] font-bold text-white">📞 Contacter {row.beneficiary_name ?? "l'association"}</a>
           )}
         </div>
 
