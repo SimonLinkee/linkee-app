@@ -1,0 +1,87 @@
+"use client";
+
+// Les Links vus par le Linker connecté : ceux qu'il peut prendre (triés par distance, sans limite de rayon)
+// et ceux déjà pris par les autres Linkers de sa ville (avec le nom de celui qui l'a pris).
+// Partagé par l'accueil (« Links près de moi ») et la carte.
+import { useEffect, useMemo, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { useLinker } from "@/components/linker/LinkerContext";
+import { geocode, toKm, type LatLng } from "@/lib/geocode";
+import { MAX_KG } from "@/lib/linker/gamification";
+import { fetchLinkerLinks, type LinkerLink } from "@/lib/linker/linkerLinks";
+
+export type BoardLink = { link: LinkerLink; g: LatLng | null; dist: number | null };
+
+export function useLinkerBoard() {
+  const { ready, linker } = useLinker();
+  const [all, setAll] = useState<LinkerLink[]>([]);
+  const [coords, setCoords] = useState<Record<string, LatLng | null>>({});
+  const [origin, setOrigin] = useState<LatLng | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!ready || !linker) return;
+    let alive = true;
+    const load = async () => {
+      const rows = await fetchLinkerLinks(createClient());
+      if (!alive) return;
+      setAll(rows);
+      setLoading(false);
+    };
+    void load();
+    const t = window.setInterval(load, 30000); // un Link pris par un autre disparaît de « à prendre » sans recharger
+    return () => { alive = false; window.clearInterval(t); };
+  }, [ready, linker]);
+
+  // position du Linker : géolocalisation du navigateur si accordée, sinon son adresse de référence
+  useEffect(() => {
+    if (!linker) return;
+    let done = false;
+    const fallback = () => { if (!done && linker.address_ref) geocode(linker.address_ref).then(setOrigin); };
+    if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { done = true; setOrigin({ lat: pos.coords.latitude, lng: pos.coords.longitude }); },
+        fallback,
+        { timeout: 4000 },
+      );
+      const t = setTimeout(fallback, 4200);
+      return () => clearTimeout(t);
+    }
+    fallback();
+  }, [linker]);
+
+  const open = useMemo(() => all.filter((l) => l.status === "proposee"), [all]);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      for (const r of open) {
+        if (cancelled) return;
+        const addr = r.partner_address;
+        if (!addr || coords[addr] !== undefined) continue;
+        const g = await geocode(addr);
+        if (cancelled) return;
+        setCoords((prev) => ({ ...prev, [addr]: g }));
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  /** À prendre : compatibles avec le profil (poids, frais), du plus proche au plus loin. Plus de limite de rayon. */
+  const available = useMemo<BoardLink[]>(() => {
+    if (!linker) return [];
+    return open
+      .filter((r) => r.kg_estime <= MAX_KG.walk && !(r.is_fresh && !linker.cold_ok) && !!r.partner_allow_backpack)
+      .map((r) => {
+        const g = r.partner_address ? coords[r.partner_address] ?? null : null;
+        const dist = g && origin ? Math.hypot(toKm(g, origin).x, toKm(g, origin).y) : null;
+        return { link: r, g, dist };
+      })
+      .sort((a, b) => (a.dist ?? 999) - (b.dist ?? 999));
+  }, [open, coords, origin, linker]);
+
+  /** Déjà pris par un autre Linker de la ville (acceptés ou collectés, à venir). */
+  const taken = useMemo(() => all.filter((l) => l.linker_id && l.linker_id !== linker?.id && (l.status === "acceptee" || l.status === "collectee")), [all, linker]);
+
+  return { ready, linker, loading, available, taken };
+}

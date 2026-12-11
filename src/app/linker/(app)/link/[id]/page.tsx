@@ -222,7 +222,7 @@ export default function LinkFichePage() {
 
         {(row.status === "livree" || (row.status !== "proposee" && !mine)) && (
           <div className="mt-3 rounded-[14px] bg-[var(--track)] px-3 py-2.5 text-center text-[13px] font-bold text-[var(--slate)]">
-            {row.status === "livree" ? "✅ Ce Link est terminé." : "Ce Link a été pris par un autre Linker."}
+            {row.status === "livree" ? "✅ Ce Link est terminé." : row.taker_name ? `Ce Link a été pris par ${row.taker_name}.` : "Ce Link a été pris par un autre Linker."}
           </div>
         )}
       </div>

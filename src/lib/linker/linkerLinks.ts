@@ -29,6 +29,9 @@ export type LinkerLink = {
   partner_access_note: string | null;
   beneficiary_contacts: PhoneContact[] | null;
   beneficiary_access_note: string | null;
+  taker_name: string | null; // « Marie D. » : le Linker qui a pris le Link (migration 103)
+  taker_character: string | null;
+  taker_level: number | null;
 };
 
 export async function fetchLinkerLinks(supabase: SupabaseClient): Promise<LinkerLink[]> {
