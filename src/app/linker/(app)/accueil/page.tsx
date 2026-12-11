@@ -2,10 +2,9 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useState } from "react";
 import { CH, type CharKey } from "@/lib/linker/characters";
 import { useLinkerBoard, type BoardLink } from "@/lib/linker/useLinkerBoard";
-import type { ClickPoint } from "@/components/PointsMap";
+import type { ClickPoint, MapLine } from "@/components/PointsMap";
 
 const PointsMap = dynamic(() => import("@/components/PointsMap"), { ssr: false, loading: () => <div className="flex h-[380px] items-center justify-center text-[13px] text-[var(--slate)]">Chargement de la carte…</div> });
 
@@ -26,6 +25,7 @@ function LinkRow({ r, dist, showDay }: { r: BoardLink["link"]; dist: number | nu
       <span className="min-w-0 flex-1">
         <span className="block truncate font-display text-[16px] font-extrabold text-[var(--navy)]">{r.partner_name}{partOf(r.denree) && <span className="ml-1.5 rounded-[40px] bg-[#fff3c4] px-2 py-0.5 align-middle text-[11px] font-bold text-[#7a5a00]">{partOf(r.denree)}</span>}</span>
         <span className="block text-[12px] font-semibold text-[var(--slate)]">{showDay ? `${fmtDay(r.window_date)} · ` : ""}{fmtWin(r)} · {r.kg_estime} kg</span>
+        {r.beneficiary_name && <span className="block truncate text-[12px] font-semibold text-[var(--slate)]">🏠 Livrer à {r.beneficiary_name}</span>}
       </span>
       {dist != null && (
         <span className="text-right">
@@ -38,13 +38,27 @@ function LinkRow({ r, dist, showDay }: { r: BoardLink["link"]; dist: number | nu
 }
 
 export default function LinkerAccueilPage() {
-  const { ready, linker, loading, available: withDist, taken, mine, done } = useLinkerBoard();
-  const [view, setView] = useState<"map" | "list">("map");
+  const { ready, linker, loading, available: withDist, taken, mine, done, coords, updatedAt, refresh } = useLinkerBoard();
   const today = localIso();
-  const todayList = withDist.filter((x) => x.link.window_date <= today); // à prendre aujourd'hui (la carte ne montre QUE ceux-là)
+  // à prendre aujourd'hui : TOUS les Links du jour encore à pourvoir, dans l'ordre du planning (heure de début, puis proximité)
+  const todayList = withDist.filter((x) => x.link.window_date <= today).sort((a, b) => a.link.window_from.localeCompare(b.link.window_from) || (a.dist ?? 999) - (b.dist ?? 999));
   const laterList = withDist.filter((x) => x.link.window_date > today).sort((a, b) => a.link.window_date.localeCompare(b.link.window_date) || a.link.window_from.localeCompare(b.link.window_from)); // les jours suivants : liste, jamais sur la carte
 
-  const points: ClickPoint[] = todayList.filter((x) => x.g).map((x) => ({ id: x.link.id, lat: x.g!.lat, lng: x.g!.lng, label: x.link.partner_name ?? "Link", sub: `${fmtWin(x.link)} · ${x.link.kg_estime} kg`, color: x.link.is_fresh ? "#4fc1d6" : x.link.kg_estime > 25 ? "#2a78d6" : "#ff9a3c" }));
+  // carte du jour : pour chaque Link (à prendre aujourd'hui, ou à moi aujourd'hui), la prise (rond) et la dépose (carré) reliées par un trait
+  const mapLinks = [
+    ...todayList.map((x) => x.link),
+    ...mine.filter((r) => r.window_date <= today && r.status !== "annulee"),
+  ];
+  const points: ClickPoint[] = [];
+  const lines: MapLine[] = [];
+  for (const r of mapLinks) {
+    const a = r.partner_address ? coords[r.partner_address] : null;
+    const d = r.beneficiary_address ? coords[r.beneficiary_address] : null;
+    const color = r.linker_id ? "#1a8f68" : r.is_fresh ? "#4fc1d6" : "#ff9a3c";
+    if (a) points.push({ id: r.id, lat: a.lat, lng: a.lng, label: `Prise : ${r.partner_name ?? "Link"}`, sub: `${fmtWin(r)} · ${r.kg_estime} kg`, color });
+    if (d) points.push({ id: r.id, lat: d.lat, lng: d.lng, label: `Dépose : ${r.beneficiary_name ?? "destination"}`, sub: r.partner_name ?? undefined, color: "#0b2a5b", kind: "drop" });
+    if (a && d) lines.push({ from: [a.lat, a.lng], to: [d.lat, d.lng], color });
+  }
 
   if (!ready || !linker) return <p className="py-10 text-center text-[14px] font-semibold text-[var(--slate)]">Chargement…</p>;
 
@@ -95,18 +109,13 @@ export default function LinkerAccueilPage() {
       </div>
 
       <div className="mt-3 border-t-2 border-[var(--border)] pt-3" />
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h1 className="font-display text-[22px] leading-none font-black text-[var(--navy)]">🟠 À prendre aujourd&apos;hui</h1>
-        <div className="flex rounded-[40px] bg-[var(--track)] p-1">
-          {(["map", "list"] as const).map((v) => (
-            <button key={v} type="button" onClick={() => setView(v)} className={`rounded-[40px] px-3 py-1.5 text-[13px] font-bold ${view === v ? "bg-[var(--card)] shadow" : "text-[var(--slate)]"}`}>
-              {v === "map" ? "🗺️" : "☰"}
-            </button>
-          ))}
-        </div>
+        <button type="button" onClick={refresh} className="flex-none rounded-[40px] border-[1.5px] border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[12.5px] font-bold text-[var(--navy)]">↻ Actualiser</button>
       </div>
       <p className="-mt-1 text-[12px] font-semibold text-[var(--slate)]">
-        <span className="capitalize">{dayTitle}</span> · {todayList.length} à prendre — touche un Link pour te positionner · {linker.transport === "velo" ? "🚲 Vélo" : "🚶 À pied"}{linker.cold_ok ? " · 🧊 frais OK" : ""} · du plus proche au plus loin
+        <span className="capitalize">{dayTitle}</span> · {todayList.length} à prendre — touche un Link pour te positionner · dans l&apos;ordre du planning
+        {updatedAt ? ` · à jour à ${updatedAt.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` : ""}
       </p>
 
       {loading ? (
@@ -115,11 +124,17 @@ export default function LinkerAccueilPage() {
         <p className="rounded-[18px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-6 text-center text-[13px] font-semibold text-[var(--slate)]">
           Aucun Link à prendre aujourd&apos;hui (un Link dont l&apos;heure de début est passée n&apos;est plus proposé). {laterList.length > 0 ? "Les Links des prochains jours sont plus bas." : "Tu seras prévenu dès qu'un partenaire en demande un."}
         </p>
-      ) : view === "map" ? (
-        <PointsMap points={points} selectedId={null} onSelect={(id) => (window.location.href = `/linker/link/${id}`)} height={380} />
       ) : (
         <div className="flex flex-col gap-2.5">
           {todayList.map(({ link: r, dist }) => <LinkRow key={r.id} r={r} dist={dist} showDay={false} />)}
+        </div>
+      )}
+
+      {mapLinks.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">🗺️ Trajets du jour</h2>
+          <p className="-mt-1 text-[12px] font-semibold text-[var(--slate)]">● la prise · ■ la dépose, reliées par un trait. Orange : à prendre · vert : à toi. Touche un point pour ouvrir le Link.</p>
+          <PointsMap points={points} lines={lines} selectedId={null} onSelect={(id) => (window.location.href = `/linker/link/${id}`)} height={380} />
         </div>
       )}
 

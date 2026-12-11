@@ -19,6 +19,8 @@ export function useLinkerBoard() {
   const [origin, setOrigin] = useState<LatLng | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!ready || !linker) return;
     let alive = true;
@@ -26,12 +28,16 @@ export function useLinkerBoard() {
       const rows = await fetchLinkerLinks(createClient());
       if (!alive) return;
       setAll(rows);
+      setUpdatedAt(new Date());
       setLoading(false);
     };
     void load();
-    const t = window.setInterval(load, 30000); // un Link pris par un autre disparaît de « à prendre » sans recharger
-    return () => { alive = false; window.clearInterval(t); };
-  }, [ready, linker]);
+    const t = window.setInterval(load, 30000); // un Link pris par un autre / créé ou modifié au Planning apparaît sans recharger
+    const onVisible = () => { if (document.visibilityState === "visible") void load(); }; // retour sur l'appli : on remet à jour tout de suite
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => { alive = false; window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible); };
+  }, [ready, linker, tick]);
 
   // position du Linker : géolocalisation du navigateur si accordée, sinon son adresse de référence
   useEffect(() => {
@@ -51,21 +57,24 @@ export function useLinkerBoard() {
   }, [linker]);
 
   const open = useMemo(() => all.filter((l) => l.status === "proposee"), [all]);
+  // adresses à placer sur la carte : prise ET dépose des Links à prendre ou déjà pris par moi
+  const toPlace = useMemo(() => all.filter((l) => l.status === "proposee" || (l.linker_id === linker?.id && (l.status === "acceptee" || l.status === "collectee"))), [all, linker]);
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      for (const r of open) {
-        if (cancelled) return;
-        const addr = r.partner_address;
-        if (!addr || coords[addr] !== undefined) continue;
-        const g = await geocode(addr);
-        if (cancelled) return;
-        setCoords((prev) => ({ ...prev, [addr]: g }));
+      for (const r of toPlace) {
+        for (const addr of [r.partner_address, r.beneficiary_address]) {
+          if (cancelled) return;
+          if (!addr || coords[addr] !== undefined) continue;
+          const g = await geocode(addr);
+          if (cancelled) return;
+          setCoords((prev) => ({ ...prev, [addr]: g }));
+        }
       }
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [toPlace]);
 
   /** À prendre : compatibles avec le profil (poids, frais), du plus proche au plus loin. Plus de limite de rayon. */
   const available = useMemo<BoardLink[]>(() => {
@@ -87,5 +96,5 @@ export function useLinkerBoard() {
   const mine = useMemo(() => all.filter((l) => l.linker_id && l.linker_id === linker?.id && (l.status === "acceptee" || l.status === "collectee" || (l.status === "annulee" && l.window_date >= new Date().toISOString().slice(0, 10)))), [all, linker]);
   const done = useMemo(() => all.filter((l) => l.linker_id && l.linker_id === linker?.id && l.status === "livree").sort((a, b) => b.window_date.localeCompare(a.window_date)).slice(0, 15), [all, linker]);
 
-  return { ready, linker, loading, available, taken, mine, done };
+  return { ready, linker, loading, available, taken, mine, done, coords, updatedAt, refresh: () => setTick((n) => n + 1) };
 }
