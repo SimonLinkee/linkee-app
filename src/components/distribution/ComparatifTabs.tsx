@@ -15,12 +15,12 @@ import { canAdminCity, isSuper } from "@/lib/roles";
 const CATS = ["F&L", "Boulang", "Sec", "Frais", "Plats préparés", "Hygiène", "Autre"]; // mêmes catégories que la saisie de distribution
 const DENREE_TO_CAT: Record<string, string> = { "Fruits et légumes": "F&L", Boulangerie: "Boulang", Secs: "Sec", "Produits frais": "Frais", "Plats préparés": "Plats préparés" };
 const DENREES = ["Secs", "Fruits et légumes", "Produits frais", "Plats préparés", "Boulangerie"];
-const COLLECT_KINDS = ["partner", "exceptionnel", "demande_client"];
+const COLLECT_KINDS = ["partner", "exceptionnel", "demande_client", "stock"]; // « stock » = prise au dépôt (sortie de stock) ; les dépôts AU stock (entrée) sont écartés au chargement
 
 type Rel<T> = T | T[] | null;
 const first = <T,>(v: Rel<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
 type Item = { id: string; denree: string | null; name: string | null; kg: number | string | null; quantity: number | string | null; unit: string | null };
-type Col = { id: string; status: string; kind: string; label: string | null; partner_id: string | null; partners: Rel<{ name: string }>; collecte_items: Item[] | null };
+type Col = { id: string; status: string; kind: string; stock_direction?: string | null; label: string | null; partner_id: string | null; partners: Rel<{ name: string }>; collecte_items: Item[] | null };
 type LinkRow = { id: string; weight_actual: number | string | null; kg_estime: number | string | null; denree: string | null; partner_id: string | null; partners: Rel<{ name: string }> };
 type Flat = { key: string; lot: string; donorId: string; cat: string; kg: number };
 
@@ -41,7 +41,7 @@ const STATUS_UI = {
   Alerte: { bg: "var(--critical-bg)", fg: "var(--critical)" },
 } as const;
 
-const COL_SELECT = "id,status,kind,label,partner_id,partners(name),collecte_items!collecte_id(id,denree,name,kg,quantity,unit)";
+const COL_SELECT = "id,status,kind,stock_direction,label,partner_id,partners(name),collecte_items!collecte_id(id,denree,name,kg,quantity,unit)";
 const inputCls = "w-full rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-[12.5px] text-[var(--navy)] hover:border-[var(--border)] focus:border-[var(--turquoise)] focus:bg-[var(--input-bg)] focus:outline-none";
 
 export default function ComparatifTabs({
@@ -80,7 +80,7 @@ export default function ComparatifTabs({
       distributionId ? supabase.from("distribution_gap_notes").select("category,comment").eq("distribution_id", distributionId) : Promise.resolve({ data: [] as { category: string; comment: string }[], error: null }),
     ]);
     if (c.error) setErr("Chargement impossible : " + c.error.message);
-    setCols((c.data ?? []) as unknown as Col[]);
+    setCols(((c.data ?? []) as unknown as Col[]).filter((x) => !(x.kind === "stock" && x.stock_direction === "entree")));
     setLinks((l.data ?? []) as unknown as LinkRow[]);
     setNotes(Object.fromEntries(((n.data ?? []) as { category: string; comment: string }[]).map((x) => [x.category, x.comment])));
     setLoaded(true);
@@ -273,7 +273,7 @@ export default function ComparatifTabs({
                                 )}
                               </td>
                               <td className="px-3 py-1 text-[var(--navy)]">{donor}</td>
-                              <td className="px-3 py-1 whitespace-nowrap"><span className="rounded-[40px] px-2 py-0.5 text-[10.5px] font-bold" style={{ background: "rgba(42,120,214,.14)", color: "#2a78d6" }}>Pro (&gt; 25 kg)</span></td>
+                              <td className="px-3 py-1 whitespace-nowrap"><span className="rounded-[40px] px-2 py-0.5 text-[10.5px] font-bold" style={c.kind === "stock" ? { background: "rgba(185,118,0,.14)", color: "#b97600" } : { background: "rgba(42,120,214,.14)", color: "#2a78d6" }}>{c.kind === "stock" ? "Sortie de stock" : "Pro (> 25 kg)"}</span></td>
                               <td className="px-3 py-1 text-right">
                                 {canEdit ? (
                                   <input type="number" min={0} step="0.1" defaultValue={kgNum(it.kg)} key={it.id + String(it.kg)} onBlur={(e) => e.target.value !== "" && Number(e.target.value) !== kgNum(it.kg) && void saveItem(it, { kg: Math.max(0, Number(e.target.value)) })} className={inputCls + " w-24 text-right font-bold tabular-nums"} />

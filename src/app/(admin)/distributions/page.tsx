@@ -521,7 +521,7 @@ export default function DistributionsPage() {
       .eq("source", "planning")
       .eq("kind", "dropoff");
     const items = ((data ?? []) as unknown as { id: string; collecte_items: { denree: string | null; name: string | null; kg: number | string; source_collecte_id: string | null }[] | null }[]).flatMap((c) => c.collecte_items ?? []);
-    if (!items.length) return setMsg(dayOffset === 0 ? "Aucune dépose réalisée à ce point ce jour-là pour l'instant." : "Aucune dépose réalisée à ce point la veille.");
+    if (!items.length) return setMsg(`Aucune dépose réalisée à ce point le ${target.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}${dayOffset === 0 ? " pour l'instant" : " (la veille de cette distribution)"}.`);
     const lines = await linesFromItems(items);
     edit((d) => ({ ...d, lines: [...d.lines, ...lines] }));
   }
