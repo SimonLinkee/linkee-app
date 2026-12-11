@@ -50,7 +50,7 @@ type Stop = {
 type StopC = Stop & { coords: Coords };
 type EnrichedStop = StopC & { scheduledTime: string | null; travelFromPrev: number; travelKmFromPrev: number; arrivalMin?: number; waitMin?: number; lateBy?: number };
 type ChecklistItem = { id: string; label: string };
-type Place = { key: string; kind: "partner" | "dropoff" | "stock" | "dechetterie"; name: string; cat: string; address: string; partnerId: string | null; beneficiaryId: string | null; passage?: Passage; creneaux?: Creneaux; regulier?: boolean; duration?: number; direction?: "entree" };
+type Place = { key: string; kind: "partner" | "dropoff" | "stock" | "dechetterie"; name: string; cat: string; address: string; partnerId: string | null; beneficiaryId: string | null; passage?: Passage; creneaux?: Creneaux; regulier?: boolean; citizen?: boolean; duration?: number; direction?: "entree" };
 // Partenaire régulier passant par un Link bénévole sur chacun de ses créneaux (case « Link bénévole systématique » de la fiche)
 type LinkReminder = { partnerId: string; name: string; creneaux: Creneaux; linked: boolean };
 type DbRel = { name: string; category: string | null; address: string | null; passage?: Passage | null; creneaux?: Creneaux | null };
@@ -417,17 +417,18 @@ export default function PlanningPage() {
   useEffect(() => {
     (async () => {
       const [ps, bs, tpl, lp] = await Promise.all([
-        // les partenaires "Éligible collecte bénévole" sortent du planning pro classique — ils passent par les Links Bénévoles
-        supabase.from("partners").select("id,name,category,address,passage:fiche->passage,creneaux:fiche->creneaux,rythme:fiche->>rythme,duree:fiche->dureeCollecte,aussiDepose:fiche->aussiDepose").eq("city_id", cityId ?? "").eq("active", true).eq("benevole_only", false).is("deleted_at", null).order("name"),
+        // les partenaires « Link citoyen » ne sont pas dans la tournée automatique du camion, mais ils se proposent ici : on peut les ajouter à la main
+        supabase.from("partners").select("id,name,category,address,benevole_only,passage:fiche->passage,creneaux:fiche->creneaux,rythme:fiche->>rythme,duree:fiche->dureeCollecte,aussiDepose:fiche->aussiDepose").eq("city_id", cityId ?? "").eq("active", true).is("deleted_at", null).order("name"),
         supabase.from("beneficiaries").select("id,name,category,address,creneaux:fiche->creneaux").eq("city_id", cityId ?? "").eq("active", true).is("deleted_at", null).order("name"),
         supabase.from("checklist_templates").select("weekday,items").eq("city_id", cityId ?? ""),
         supabase.from("partners").select("id,name,creneaux:fiche->creneaux").eq("city_id", cityId ?? "").eq("active", true).eq("fiche->>rythme", "regulier").eq("fiche->linkSystematique", true).is("deleted_at", null).order("name"),
       ]);
       setLinkPartners(((lp.data ?? []) as unknown as { id: string; name: string; creneaux: Creneaux | null }[]).map((p) => ({ partnerId: p.id, name: p.name, creneaux: p.creneaux ?? {} })));
       const list: Place[] = [
-        ...((ps.data ?? []) as unknown as { id: string; name: string; category: string | null; address: string | null; passage: Passage | null; creneaux: Creneaux | null; rythme: string | null; duree: number | null; aussiDepose?: boolean | null }[]).map((p) => ({
+        ...((ps.data ?? []) as unknown as { id: string; name: string; category: string | null; address: string | null; passage: Passage | null; creneaux: Creneaux | null; rythme: string | null; duree: number | null; aussiDepose?: boolean | null; benevole_only?: boolean | null }[]).map((p) => ({
           key: "p:" + p.id, kind: "partner" as const, name: p.name, cat: p.category ?? "", address: p.address ?? "", partnerId: p.id, beneficiaryId: null, passage: p.passage ?? undefined, creneaux: p.creneaux ?? undefined,
           regulier: p.rythme === "regulier",
+          citizen: p.benevole_only === true,
           duration: Number(p.duree) > 0 ? Number(p.duree) : undefined, // « Durée de collecte » de la fiche
         })),
         // une fiche partenaire « peut aussi recevoir des dépôts » se propose aussi comme lieu de dépose (même fiche, deux rôles)
@@ -443,7 +444,7 @@ export default function PlanningPage() {
         ...(city?.name === "Lyon" ? [DECHETTERIE_PLACE] : []),
       ];
       setPlaces(list);
-      const firstPartner = list.find((p) => p.kind === "partner");
+      const firstPartner = list.find((p) => p.kind === "partner" && !p.citizen);
       setExcPlaceKey(firstPartner?.key ?? "");
       setAddPlaceKey(list[0].key);
       const t: Record<number, ChecklistItem[]> = {};
@@ -1785,7 +1786,7 @@ export default function PlanningPage() {
               <select value={addPlaceKey} onChange={(e) => setAddPlaceKey(e.target.value)} className={`${inputCls} !w-auto min-w-[220px] flex-1`}>
                 {places.map((p) => (
                   <option key={p.key} value={p.key}>
-                    {p.name} — {p.kind === "dropoff" ? "dépose" : p.kind === "stock" ? (p.direction === "entree" ? "dépose au stock" : "prise au stock") : "collecte"}
+                    {p.name} — {p.kind === "dropoff" ? "dépose" : p.kind === "stock" ? (p.direction === "entree" ? "dépose au stock" : "prise au stock") : p.citizen ? "🚶 Link citoyen" : "collecte"}
                     {p.kind === "partner" && formatCreneaux(p.creneaux) ? ` (${formatCreneaux(p.creneaux)})` : ""}
                   </option>
                 ))}
