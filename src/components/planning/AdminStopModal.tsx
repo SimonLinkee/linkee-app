@@ -84,7 +84,7 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
       }
       if (isOut) {
         const [st, planned] = await Promise.all([
-          supabase.from("stock_items").select("id,name,category,colis,upc,grammage").gt("colis", 0).order("name"),
+          supabase.from("stock_items").select("id,name,category,colis,upc,grammage").eq("city_id", cityId).gt("colis", 0).order("name"),
           supabase.from("collectes").select("planned_items").eq("id", stop.id).maybeSingle(),
         ]);
         setStock((st.data ?? []) as StockItem[]);

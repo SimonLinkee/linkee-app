@@ -1021,7 +1021,7 @@ export default function JourneePage() {
           .order("sort_order"),
         supabase.from("checklist_templates").select("items").eq("weekday", dbWeekday(new Date(iso + "T12:00:00"))).maybeSingle(),
         supabase.from("checklist_overrides").select("items").eq("day", iso).maybeSingle(),
-        supabase.from("stock_items").select("id,name,category,colis,upc,grammage").gt("colis", 0).order("name"),
+        supabase.from("stock_items").select("id,city_id,name,category,colis,upc,grammage").gt("colis", 0).order("name").limit(5000),
         supabase.from("vehicles").select("id,name,plate,fiche").limit(1).maybeSingle(),
         supabase.from("day_sessions").select("started_at,closed_at").eq("logisticien_id", uid).eq("day", iso).maybeSingle(),
         (async () => {
@@ -1041,7 +1041,7 @@ export default function JourneePage() {
       setFirstName(((prof.data?.full_name || prof.data?.email?.split("@")[0] || "") as string).split(" ")[0]);
       if (col.error) showToast("Chargement impossible : " + col.error.message);
       const rows = (col.data ?? []) as unknown as DbStop[];
-      const presets = ((stock.data ?? []) as { id: string; name: string; category: string | null; colis: number; upc: number; grammage: number | string }[]).map((s) => ({ id: s.id, name: s.name, category: s.category ?? "", colis: s.colis, upc: s.upc, grammage: Number(s.grammage) }));
+      const presets = ((stock.data ?? []) as { id: string; city_id: string | null; name: string; category: string | null; colis: number; upc: number; grammage: number | string }[]).filter((s) => !prof.data?.city_id || s.city_id === prof.data.city_id).map((s) => ({ id: s.id, name: s.name, category: s.category ?? "", colis: s.colis, upc: s.upc, grammage: Number(s.grammage) }));
       // the depot (start of the tour, stock pick-up) is set per city
       let cityRow = prof.data?.city_id ? await supabase.from("cities").select("depot_address,stock_address").eq("id", prof.data.city_id).maybeSingle() : null;
       if (prof.data?.city_id && cityRow?.error) cityRow = await supabase.from("cities").select("depot_address").eq("id", prof.data.city_id).maybeSingle(); // avant la migration 072
