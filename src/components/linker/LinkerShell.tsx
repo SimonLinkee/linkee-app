@@ -10,6 +10,7 @@ import BetaNote from "@/components/BetaNote";
 import { useLinker } from "./LinkerContext";
 import { REMONTEE_COLOR, useRemonteeBadge } from "@/lib/remontees";
 import LinkeeLogo from "@/components/LinkeeLogo";
+import AckAlert from "@/components/AckAlert";
 
 const TABS: { href: string; label: string; icon: ReactNode; accent?: boolean }[] = [
   { href: "/linker/accueil", label: "Accueil", icon: <><path d="M4 11 L12 4 L20 11" /><path d="M6 10 V20 H18 V10" /></> },
@@ -34,6 +35,7 @@ export default function LinkerShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-[var(--cream)] pb-20">
+      <AckAlert />
       <header className="flex items-center justify-between bg-[var(--navy-deep)] px-4 py-3 text-[var(--panel-fg)]">
         <div className="flex items-center gap-2">
           <Link href="/linker/accueil" className="flex items-end gap-0.5">
