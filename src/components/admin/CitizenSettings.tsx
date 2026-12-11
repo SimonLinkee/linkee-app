@@ -35,6 +35,8 @@ export default function CitizenSettings({ partnerId, cityId, readOnly }: { partn
       const row = s.data as { referent_linker_id: string | null; destinations: Record<string, string> | null } | null;
       setReferent(row?.referent_linker_id ?? "");
       setDest(row?.destinations ?? {});
+      if (k.error) setMsg({ ok: false, t: "Liste des Linkers indisponible : " + k.error.message });
+      else if (!(k.data ?? []).length) setMsg({ ok: false, t: "Aucun Linker rattaché à cette ville : un compte Linker n'apparaît ici que s'il a terminé son inscription (choix du personnage) dans la même ville que le partenaire." });
       if (s.error) setMsg({ ok: false, t: "Réglages indisponibles : " + s.error.message + " (la migration 105 est-elle passée ?)" });
       setLoaded(true);
     })();
