@@ -307,6 +307,11 @@ export default function PlanningPage() {
   const [excTime, setExcTime] = useState("10:30");
   const [excComment, setExcComment] = useState("");
   const [addPlaceKey, setAddPlaceKey] = useState("");
+  // partenaire « Link citoyen » choisi dans « Ajouter un point » : on lance un Link vers la communauté des Linkers de la ville (pas un arrêt du camion)
+  const [linkKg, setLinkKg] = useState("10");
+  const [linkFrom, setLinkFrom] = useState("10:00");
+  const [linkTo, setLinkTo] = useState("11:00");
+  const [linksRefresh, setLinksRefresh] = useState(0);
 
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [checklistTemplates, setChecklistTemplates] = useState<Record<number, ChecklistItem[]>>({});
@@ -909,8 +914,23 @@ export default function PlanningPage() {
     return true;
   }
 
+  async function launchLink(place: Place) {
+    if (!cityId || !place.partnerId) return;
+    const kg = parseFloat(linkKg.replace(",", "."));
+    if (!(kg > 0) || kg > 25) return showToast("Indique un poids entre 1 et 25 kg (au-delà, lance deux Links).");
+    if (!linkFrom || !linkTo || linkTo <= linkFrom) return showToast("Indique une plage horaire valide.");
+    const { error } = await supabase.from("links").insert({
+      city_id: cityId, partner_id: place.partnerId, status: "proposee", kg_estime: kg, is_fresh: false, mode_required: "walk",
+      window_date: iso, window_from: linkFrom, window_to: linkTo, denree: "Collecte à la demande",
+    });
+    if (error) return fail("Link non lancé", error.message);
+    setLinksRefresh((n) => n + 1);
+    showToast(`Link lancé pour ${place.name} : les Linkers de la ville sont prévenus (ou son Linker référent).`);
+  }
+
   function addPlaceToTour() {
     const place = places.find((p) => p.key === addPlaceKey);
+    if (place?.citizen) { void launchLink(place); return; }
     if (place) insertStop(place, place.kind, {}).then((ok) => ok && showToast(`${place.name} ajouté à la tournée.`));
   }
 
@@ -1778,21 +1798,33 @@ export default function PlanningPage() {
               </div>
             )}
 
-            {cityId && <DayLinks cityId={cityId} day={iso} canAssign={!ro} />}
+            {cityId && <DayLinks cityId={cityId} day={iso} canAssign={!ro} refresh={linksRefresh} />}
 
             {!ro && (
             <div className="mt-1 flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-3">
               <span className="text-[12.5px] font-bold text-[var(--navy)]">Ajouter un point à la tournée</span>
-              <select value={addPlaceKey} onChange={(e) => setAddPlaceKey(e.target.value)} className={`${inputCls} !w-auto min-w-[220px] flex-1`}>
+              <select value={addPlaceKey} onChange={(e) => {
+                setAddPlaceKey(e.target.value);
+                const pl = places.find((x) => x.key === e.target.value);
+                const sl = pl?.citizen ? slotsForDate(pl.creneaux, iso)[0] : undefined;
+                if (sl?.open) { setLinkFrom(sl.open.slice(0, 5)); if (sl.close) setLinkTo(sl.close.slice(0, 5)); }
+              }} className={`${inputCls} !w-auto min-w-[220px] flex-1`}>
                 {places.map((p) => (
                   <option key={p.key} value={p.key}>
-                    {p.name} — {p.kind === "dropoff" ? "dépose" : p.kind === "stock" ? (p.direction === "entree" ? "dépose au stock" : "prise au stock") : p.citizen ? "🚶 Link citoyen" : "collecte"}
+                    {p.name} — {p.kind === "dropoff" ? "dépose" : p.kind === "stock" ? (p.direction === "entree" ? "dépose au stock" : "prise au stock") : p.citizen ? "🚶 lancer un Link citoyen" : "collecte"}
                     {p.kind === "partner" && formatCreneaux(p.creneaux) ? ` (${formatCreneaux(p.creneaux)})` : ""}
                   </option>
                 ))}
               </select>
+              {places.find((x) => x.key === addPlaceKey)?.citizen && (
+                <span className="flex flex-wrap items-center gap-1.5 text-[12px] font-semibold text-[var(--slate)]">
+                  <input value={linkKg} onChange={(e) => setLinkKg(e.target.value)} inputMode="decimal" aria-label="Poids estimé en kg" className={`${inputCls} !w-[64px]`} /> kg
+                  <input type="time" value={linkFrom} onChange={(e) => setLinkFrom(e.target.value)} aria-label="De" className={`${inputCls} !w-auto`} />
+                  <input type="time" value={linkTo} onChange={(e) => setLinkTo(e.target.value)} aria-label="À" className={`${inputCls} !w-auto`} />
+                </span>
+              )}
               <button type="button" onClick={addPlaceToTour} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[13px] font-bold text-[var(--panel-fg)]">
-                + Ajouter
+                {places.find((x) => x.key === addPlaceKey)?.citizen ? "🚶 Lancer le Link" : "+ Ajouter"}
               </button>
               <button type="button" onClick={() => setMissionForm({ text: "", address: "", duration: 30 })} className="rounded-[40px] border-[1.5px] border-dashed border-[#c2410c] px-4 py-2 font-display text-[13px] font-bold text-[#c2410c] hover:bg-[#c2410c1a]">
                 + Mission

@@ -26,7 +26,7 @@ const STATUS: Record<string, { l: string; bg: string; fg: string }> = {
 const fmtDur = (min: number) => (min < 1 ? "< 1 min" : min < 60 ? `${Math.round(min)} min` : `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, "0")}`);
 const nameOf = (p: Profile | Profile[] | null | undefined) => { const x = first(p); return x?.full_name || x?.email || "Linker"; };
 
-export default function DayLinks({ cityId, day, canAssign }: { cityId: string; day: string; canAssign: boolean }) {
+export default function DayLinks({ cityId, day, canAssign, refresh = 0 }: { cityId: string; day: string; canAssign: boolean; refresh?: number }) {
   const supabase = useMemo(() => createClient(), []);
   const [links, setLinks] = useState<LinkRow[]>([]);
   const [linkers, setLinkers] = useState<LinkerRow[]>([]);
@@ -57,7 +57,7 @@ export default function DayLinks({ cityId, day, canAssign }: { cityId: string; d
     void load();
     const t = window.setInterval(() => void load(), 30000);
     return () => window.clearInterval(t);
-  }, [load]);
+  }, [load, refresh]);
 
   async function assign(l: LinkRow, linkerId: string) {
     if (!linkerId) return;
