@@ -108,7 +108,7 @@ export default function LinkFichePage() {
 
   return (
     <div className="flex flex-col gap-3.5 pb-4">
-      <button type="button" onClick={() => router.push("/linker/accueil")} className="w-fit text-[13px] font-bold text-[var(--slate)]">← Links près de moi Links</button>
+      <button type="button" onClick={() => router.push("/linker/accueil")} className="w-fit text-[13px] font-bold text-[var(--slate)]">← Links près de moi</button>
 
       <div className="rounded-[22px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
         <span className="inline-flex items-center gap-1.5 rounded-[40px] px-3 py-1 text-[11.5px] font-bold text-white" style={{ background: row.is_fresh ? "#4fc1d6" : row.kg_estime > 25 ? "#2a78d6" : "#ff9a3c" }}>

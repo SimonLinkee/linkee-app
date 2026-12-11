@@ -83,5 +83,9 @@ export function useLinkerBoard() {
   /** Déjà pris par un autre Linker de la ville (acceptés ou collectés, à venir). */
   const taken = useMemo(() => all.filter((l) => l.linker_id && l.linker_id !== linker?.id && (l.status === "acceptee" || l.status === "collectee")), [all, linker]);
 
-  return { ready, linker, loading, available, taken };
+  /** Mes Links : à venir (acceptés / récupérés, du plus proche au plus lointain) et déjà faits (les plus récents d'abord). */
+  const mine = useMemo(() => all.filter((l) => l.linker_id && l.linker_id === linker?.id && (l.status === "acceptee" || l.status === "collectee")), [all, linker]);
+  const done = useMemo(() => all.filter((l) => l.linker_id && l.linker_id === linker?.id && l.status === "livree").sort((a, b) => b.window_date.localeCompare(a.window_date)).slice(0, 15), [all, linker]);
+
+  return { ready, linker, loading, available, taken, mine, done };
 }

@@ -13,7 +13,7 @@ const fmtWin = (r: { window_from: string; window_to: string }) => `${r.window_fr
 const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 
 export default function LinkerAccueilPage() {
-  const { ready, linker, loading, available: withDist, taken } = useLinkerBoard();
+  const { ready, linker, loading, available: withDist, taken, mine, done } = useLinkerBoard();
   const [view, setView] = useState<"map" | "list">("map");
 
   const points: ClickPoint[] = withDist.filter((x) => x.g).map((x) => ({ id: x.link.id, lat: x.g!.lat, lng: x.g!.lng, label: x.link.partner_name ?? "Link", sub: `${fmtWin(x.link)} · ${x.link.kg_estime} kg`, color: x.link.is_fresh ? "#4fc1d6" : x.link.kg_estime > 25 ? "#2a78d6" : "#ff9a3c" }));
@@ -61,6 +61,40 @@ export default function LinkerAccueilPage() {
                   <span className="block text-[10.5px] font-bold text-[var(--good)]">+1 level</span>
                 </span>
               )}
+            </Link>
+          ))}
+        </div>
+      )}
+
+      {mine.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">Mes Links à venir ({mine.length})</h2>
+          {mine.map((r) => (
+            <Link key={r.id} href={`/linker/link/${r.id}`} className="rounded-[18px] border-2 border-[var(--good)] bg-[var(--card)] p-3">
+              <span className="flex items-center justify-between gap-2">
+                <span className="font-display text-[15px] font-extrabold text-[var(--navy)]">{fmtDay(r.window_date)} · {fmtWin(r)}</span>
+                <span className="rounded-[40px] bg-[var(--good-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--good)]">{r.status === "collectee" ? "récupéré" : "accepté"}</span>
+              </span>
+              <span className="mt-1 block text-[13.5px] font-bold text-[var(--navy)]">🛍️ {r.partner_name} <span className="font-semibold text-[var(--slate)]">· {r.kg_estime} kg</span></span>
+              {r.partner_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.partner_address}</span>}
+              {r.beneficiary_name && <span className="mt-1 block text-[13px] font-bold text-[var(--navy)]">🏠 Livrer à : {r.beneficiary_name}</span>}
+              {r.beneficiary_address && <span className="block text-[12px] font-semibold text-[var(--slate)]">{r.beneficiary_address}</span>}
+              <span className="mt-1 block text-[11.5px] font-bold text-[#eb6834]">Voir la fiche et les contacts →</span>
+            </Link>
+          ))}
+        </div>
+      )}
+
+      {done.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          <h2 className="font-display text-[17px] font-black text-[var(--navy)]">Déjà faits ({done.length})</h2>
+          {done.map((r) => (
+            <Link key={r.id} href={`/linker/link/${r.id}`} className="flex items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-3">
+              <span className="flex h-10 w-10 flex-none items-center justify-center rounded-[14px] bg-[var(--good-bg)] text-[20px]">✅</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-display text-[14.5px] font-extrabold text-[var(--navy)]">{r.partner_name}</span>
+                <span className="block text-[12px] font-semibold text-[var(--slate)]">{fmtDay(r.window_date)} · {r.kg_estime} kg{r.beneficiary_name ? ` → ${r.beneficiary_name}` : ""}</span>
+              </span>
             </Link>
           ))}
         </div>
