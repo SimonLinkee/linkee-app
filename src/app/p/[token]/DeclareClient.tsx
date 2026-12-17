@@ -16,7 +16,7 @@ type Info = {
   denrees: string[];
   creneaux: Creneaux | null;
   creneauxText: string;
-  products?: { id: string; name: string; category: string; unit: "kg" | "unite" | "litre"; unit_price: number | null; unit_weight_kg: number | null }[]; // boulangerie : ses produits (Valorisation RSE)
+  products?: { id: string; name: string; category: string; unit: "kg" | "unite" | "litre"; unit_price: number | null; unit_weight_kg: number | null }[]; // partenaire en grille (boulangerie, ou mode Grille avec produits) : ses produits (Valorisation RSE)
   upcoming: Coll[];
   recent: Coll[];
   city: { name: string; phone: string | null; email: string | null };
@@ -366,7 +366,7 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
   const [lines, setLines] = useState<Line[]>([{ denree: first, kg: "" }]);
   const [value, setValue] = useState(""); // valeur totale du don, en euros
   const products = info.products ?? [];
-  const bakery = products.length > 0; // boulangerie : on choisit dans la liste de ses produits
+  const bakery = products.length > 0; // partenaire en grille : il ne peut déclarer que les produits de sa liste, sous-produit précisé
   const [plines, setPlines] = useState<PLine[]>([{ id: "", qty: "" }]);
   const setPLine = (i: number, patch: Partial<PLine>) => setPlines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   const lineValue = (l: PLine) => {
@@ -431,8 +431,12 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
                   <div className="flex items-center gap-2">
                     <select value={l.id} onChange={(e) => setPLine(i, { id: e.target.value })} className={`${fieldCls} flex-1`} aria-label="Produit">
                       <option value="">Choisir un produit…</option>
-                      {products.map((x) => (
-                        <option key={x.id} value={x.id}>{x.name}{x.unit_price != null ? ` · ${eur(x.unit_price)} / ${x.unit === "unite" ? "unité" : x.unit}` : ""}</option>
+                      {[...new Set(products.map((x) => x.category))].map((cat) => (
+                        <optgroup key={cat} label={cat}>
+                          {products.filter((x) => x.category === cat).map((x) => (
+                            <option key={x.id} value={x.id}>{x.name}{x.unit_price != null ? ` · ${eur(x.unit_price)} / ${x.unit === "unite" ? "unité" : x.unit}` : ""}</option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                     {plines.length > 1 && (
@@ -456,7 +460,7 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
             <span className="text-[13px] font-bold">Valeur du don</span>
             <span className="font-display text-[20px] font-black">{eur(pTotal)}</span>
           </div>
-          <p className="mt-2 text-[12px] text-[var(--slate)]">Prix de votre liste (Valorisation RSE). Le logisticien vérifie les quantités à la collecte.</p>
+          <p className="mt-2 text-[12px] text-[var(--slate)]">Vous déclarez uniquement les produits de votre liste (Valorisation RSE), en précisant le produit et la quantité. Le logisticien vérifie les quantités à la collecte.</p>
         </section>
       )}
       <section className={`${boxCls} ${bakery ? "hidden" : ""}`}>

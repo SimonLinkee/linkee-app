@@ -54,12 +54,17 @@ export function partnerSummary(p: LinkedPartner) {
 
 export const isBakeryCategory = (c: string | null | undefined) => /boulang/i.test(c ?? "");
 
-/** Un produit de la « Valorisation RSE » d'une boulangerie : ce qu'elle choisit dans la liste quand elle déclare un don. */
+/** Un produit de la grille de valorisation d'un partenaire : ce qu'il choisit dans la liste quand il déclare un don. */
 export type ProductChoice = { id: string; name: string; category: string; unit: Unit; unit_price: number | null; unit_weight_kg: number | null };
 
-/** Les produits d'une boulangerie (barème par défaut du type « Boulangerie » + ses propres prix), avec leurs valeurs. Vide pour les autres partenaires. */
-export async function bakeryProducts(admin: SupabaseClient, p: LinkedPartner): Promise<ProductChoice[]> {
-  if (!isBakeryCategory(p.category)) return [];
+/** La grille d'un partenaire (barème par défaut de son type + ses propres produits/prix), avec leurs valeurs.
+ *  Renvoyée pour les boulangeries (toujours en grille) et pour les partenaires passés en mode « Grille » ; vide sinon
+ *  (BL / déclaration libre). Si la grille n'a aucun produit, la déclaration reste libre. */
+export async function grilleProducts(admin: SupabaseClient, p: LinkedPartner): Promise<ProductChoice[]> {
+  if (!isBakeryCategory(p.category)) {
+    const m = await admin.from("partners").select("valuation_mode").eq("id", p.id).maybeSingle();
+    if ((m.data as { valuation_mode?: string } | null)?.valuation_mode !== "grille") return [];
+  }
   const [b, s] = await Promise.all([
     admin.from("category_baremes").select(BAREME_SELECT).eq("partner_category", p.category).order("created_at"),
     admin.from("partner_subcategories").select(SUBCAT_SELECT).eq("partner_id", p.id),

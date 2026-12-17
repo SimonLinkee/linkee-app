@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { DECLARE_DENREES, MAX_DECLARE_FILE, adminClient, bakeryProducts, clean, isIsoDate, partnerByToken } from "@/lib/partnerLink";
+import { DECLARE_DENREES, MAX_DECLARE_FILE, adminClient, grilleProducts, clean, isIsoDate, partnerByToken } from "@/lib/partnerLink";
 import { kgFromQuantity } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
@@ -30,8 +30,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     .filter((i) => DECLARE_DENREES.includes(i.denree) && i.kg > 0 && i.kg <= 100000)
     .slice(0, 20)
     .map((i) => (i.note ? i : { denree: i.denree, kg: i.kg }));
-  // boulangerie : elle choisit ses produits dans sa liste (Valorisation RSE) ; la valeur est calculée avec ses prix, pas saisie à la main
-  const choices = await bakeryProducts(admin, p);
+  // partenaire en grille (boulangerie, ou mode « Grille » avec des produits) : il ne peut déclarer que les produits de sa grille,
+  // sous-produit précisé ; la valeur est calculée avec ses prix, pas saisie à la main
+  const choices = await grilleProducts(admin, p);
   let productValue = 0;
   const productItems: DeclItem[] = choices.length
     ? (payload.products ?? []).slice(0, 30).flatMap((l) => {
@@ -42,11 +43,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         return [{ denree: sub.category, kg: kgFromQuantity(q, sub.unit, sub.unit_weight_kg) ?? 0, sub: sub.id, quantity: q, unit: sub.unit, name: sub.name }];
       })
     : [];
-  const items: DeclItem[] = productItems.length ? productItems : genericItems;
+  const items: DeclItem[] = choices.length ? productItems : genericItems; // en grille : jamais de ligne libre
   const files = form.getAll("files").filter((f): f is File => typeof f !== "string" && f.size > 0).slice(0, 5);
-  const value = productItems.length ? Math.round(productValue * 100) / 100 : Math.round(Number(payload.value) * 100) / 100;
+  const value = choices.length ? Math.round(productValue * 100) / 100 : Math.round(Number(payload.value) * 100) / 100;
   const hasValue = Number.isFinite(value) && value > 0 && value <= 1000000;
-  if (!items.length && !files.length && !hasValue) return NextResponse.json({ error: "Indiquez au moins une quantité, la valeur du don ou joignez un fichier." }, { status: 400 });
+  if (!items.length && !files.length && !hasValue) return NextResponse.json({ error: choices.length ? "Choisissez au moins un produit de votre liste et sa quantité, ou joignez un fichier." : "Indiquez au moins une quantité, la valeur du don ou joignez un fichier." }, { status: 400 });
   for (const f of files) {
     if (f.size > MAX_DECLARE_FILE) return NextResponse.json({ error: `« ${f.name} » dépasse 10 Mo.` }, { status: 400 });
     if (!OK_EXT.test(f.name)) return NextResponse.json({ error: `« ${f.name} » : format non accepté (PDF, Excel, photo).` }, { status: 400 });
