@@ -5,6 +5,7 @@ import LinkeeLogo from "@/components/LinkeeLogo";
 import HalfHourSelect from "@/components/HalfHourSelect";
 import { CRENEAUX_DAYS, type Creneaux } from "@/lib/creneaux";
 import { CANCEL_PHONE } from "@/lib/cancelCollecte";
+import { kgFromQuantity } from "@/lib/stats";
 
 // Ce que voit le partenaire en ouvrant son lien : pas de compte. Deux chemins — demander une collecte exceptionnelle,
 // ou déclarer un don (quantités et/ou bon de livraison / fichier Excel, rattaché à une collecte).
@@ -375,6 +376,14 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
     return pr && pr.unit_price != null && q > 0 ? q * pr.unit_price : 0;
   };
   const pTotal = plines.reduce((s, l) => s + lineValue(l), 0);
+  // poids d'une ligne (quantité × poids d'une unité) et poids total du don, calculés automatiquement
+  const lineKg = (l: PLine) => {
+    const pr = products.find((x) => x.id === l.id);
+    const q = parseFloat(l.qty.replace(",", ".")) || 0;
+    return pr && q > 0 ? (kgFromQuantity(q, pr.unit, pr.unit_weight_kg) ?? 0) : 0;
+  };
+  const kgTotal = plines.reduce((s, l) => s + lineKg(l), 0);
+  const fmtKg = (n: number) => `${(Math.round(n * 100) / 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} kg`;
   const [files, setFiles] = useState<File[]>([]);
   const [note, setNote] = useState("");
   const [contact, setContact] = useState("");
@@ -425,7 +434,7 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
           <div className="flex flex-col gap-2.5">
             {plines.map((l, i) => {
               const pr = products.find((x) => x.id === l.id);
-              const v = lineValue(l);
+              const w = lineKg(l);
               return (
                 <div key={i} className="rounded-[12px] bg-[var(--input-bg)] p-2.5">
                   <div className="flex items-center gap-2">
@@ -434,7 +443,7 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
                       {[...new Set(products.map((x) => x.category))].map((cat) => (
                         <optgroup key={cat} label={cat}>
                           {products.filter((x) => x.category === cat).map((x) => (
-                            <option key={x.id} value={x.id}>{x.name}{x.unit_price != null ? ` · ${eur(x.unit_price)} / ${x.unit === "unite" ? "unité" : x.unit}` : ""}</option>
+                            <option key={x.id} value={x.id}>{x.name}</option>
                           ))}
                         </optgroup>
                       ))}
@@ -447,7 +456,7 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
                     <input inputMode="decimal" placeholder="Quantité" value={l.qty} onChange={(e) => setPLine(i, { qty: e.target.value })} className={`${fieldCls} !w-[110px] text-center`} aria-label="Quantité" />
                     <span className="text-[13px] font-semibold text-[var(--slate)]">{pr ? UNIT_FR[pr.unit] : ""}</span>
                     <span className="flex-1" />
-                    {v > 0 && <span className="font-display text-[15px] font-black text-[var(--navy)]">{eur(v)}</span>}
+                    {w > 0 && <span className="font-display text-[15px] font-black text-[var(--navy)]">{fmtKg(w)}</span>}
                   </div>
                 </div>
               );
@@ -456,11 +465,15 @@ function DonForm({ token, info, onSent }: { token: string; info: Info; onSent: (
           <button type="button" onClick={() => setPlines((ls) => [...ls, { id: "", qty: "" }])} className="mt-2.5 rounded-[40px] border-[1.5px] border-dashed border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--slate)]">
             + Ajouter un produit
           </button>
-          <div className="mt-3 flex items-center justify-between rounded-[12px] bg-[var(--good-bg)] px-3.5 py-2.5 text-[var(--good)]">
-            <span className="text-[13px] font-bold">Valeur du don</span>
+          <div className="mt-3 flex items-center justify-between rounded-[12px] border-[1.5px] border-[#eb6834] bg-[#fdebd9] px-3.5 py-2.5 text-[#b3541a]">
+            <span className="text-[13px] font-bold">Poids total</span>
+            <span className="font-display text-[20px] font-black">{fmtKg(kgTotal)}</span>
+          </div>
+          <div className="mt-2 flex items-center justify-between rounded-[12px] bg-[var(--good-bg)] px-3.5 py-2.5 text-[var(--good)]">
+            <span className="text-[13px] font-bold">Valeur totale du don</span>
             <span className="font-display text-[20px] font-black">{eur(pTotal)}</span>
           </div>
-          <p className="mt-2 text-[12px] text-[var(--slate)]">Vous déclarez uniquement les produits de votre liste (Valorisation RSE), en précisant le produit et la quantité. Le logisticien vérifie les quantités à la collecte.</p>
+          <p className="mt-2 text-[12px] text-[var(--slate)]">Vous déclarez uniquement les produits de votre liste (Valorisation RSE) : choisissez le produit et indiquez la quantité, le poids et la valeur se calculent tout seuls. Le logisticien vérifie les quantités à la collecte.</p>
         </section>
       )}
       <section className={`${boxCls} ${bakery ? "hidden" : ""}`}>

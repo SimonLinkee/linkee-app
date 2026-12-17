@@ -394,12 +394,12 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
                     <div className="mt-2 flex items-center gap-2">
                       <input type="number" min={0} step="0.1" placeholder="0" value={r.qty} onChange={(e) => patchRow(i, { qty: e.target.value })} className={fieldCls} />
                       <span className="flex-none rounded-[10px] bg-[var(--track)] px-3 py-2 text-[13px] font-bold text-[var(--navy)]">{s ? UNIT_LABEL[s.unit] : "kg"}</span>
+                      {s && s.unit !== "kg" && kg != null && kg > 0 && <span className="flex-none font-display text-[15px] font-black text-[var(--navy)]">= {Math.round(kg * 100) / 100} kg</span>}
                       {rows.length > 1 && <button type="button" onClick={() => setRows(rows.filter((_, k) => k !== i))} className="flex-none text-[12px] font-bold text-[var(--critical)]">Retirer</button>}
                     </div>
                     {s && s.unit !== "kg" && (
                       <p className={`mt-1.5 text-[11.5px] font-semibold ${s.unit === "unite" && !s.unit_weight_kg ? "text-[var(--critical)]" : "text-[var(--slate)]"}`}>
                         {s.unit === "unite" ? (s.unit_weight_kg ? `1 unité = ${s.unit_weight_kg} kg` : "Poids d'une unité non renseigné") : "1 litre = 1 kg"}
-                        {kg != null ? ` → ${Math.round(kg * 100) / 100} kg` : ""}
                       </p>
                     )}
                   </div>
@@ -407,8 +407,8 @@ export default function AdminStopModal({ stop, cityId, date, current = "todo", m
               })}
             </div>
             <button type="button" onClick={() => setRows([...rows, { denree: "", sub: "", qty: "" }])} className="mt-2.5 w-full rounded-2xl border-[1.5px] border-dashed border-[var(--turquoise)] px-3 py-2 text-[13px] font-bold text-[var(--navy)]">+ Ajouter une autre denrée</button>
-            <div className="mt-2.5 flex items-center justify-between rounded-xl bg-[var(--track)] px-4 py-2">
-              <span className="text-[12px] font-bold text-[var(--slate)]">Total</span>
+            <div className="mt-2.5 flex items-center justify-between rounded-xl border-[1.5px] border-[#eb6834] bg-[#fdebd9] px-4 py-2">
+              <span className="text-[12px] font-bold text-[#b3541a]">Poids total</span>
               <span className="font-display text-[18px] font-black text-[var(--navy)]">{Math.round(total * 10) / 10} kg</span>
             </div>
             <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border-[1.5px] border-[var(--good)] bg-[var(--good-bg)] px-4 py-2.5">

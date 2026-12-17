@@ -550,10 +550,12 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
                       </button>
                     </div>
                     {subOf(row) && subOf(row)!.unit !== "kg" && (
-                      <p className={`mt-2 text-[12px] font-semibold ${subOf(row)!.unit === "unite" && !subOf(row)!.unit_weight_kg ? "text-[var(--critical)]" : "text-[var(--slate)]"}`}>
-                        {subOf(row)!.unit === "unite" ? (subOf(row)!.unit_weight_kg ? `1 unité = ${subOf(row)!.unit_weight_kg} kg` : "Poids d'une unité non défini pour cette sous-catégorie") : "1 litre = 1 kg"}
-                        {row.kg && rowKg(row) > 0 ? ` → ${Math.round(rowKg(row) * 100) / 100} kg` : ""}
-                      </p>
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <p className={`text-[12px] font-semibold ${subOf(row)!.unit === "unite" && !subOf(row)!.unit_weight_kg ? "text-[var(--critical)]" : "text-[var(--slate)]"}`}>
+                          {subOf(row)!.unit === "unite" ? (subOf(row)!.unit_weight_kg ? `1 unité = ${subOf(row)!.unit_weight_kg} kg` : "Poids d'une unité non défini pour cette sous-catégorie") : "1 litre = 1 kg"}
+                        </p>
+                        {row.kg && rowKg(row) > 0 && <span className="flex-none font-display text-[18px] font-black text-[var(--navy)]">= {Math.round(rowKg(row) * 100) / 100} kg</span>}
+                      </div>
                     )}
                   </div>
                 ))}
@@ -561,10 +563,21 @@ function StopPanel({ stops, index, subs, onDone, onUpload }: { stops: Stop[]; in
               <button type="button" onClick={() => setRows([...rows, { denree: "", kg: "", sub: "" }])} className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--turquoise)] bg-[var(--input-bg)] p-2.5 text-[14px] font-bold text-[var(--navy)]">
                 <span className="text-lg leading-none text-[var(--turquoise)]">+</span> Ajouter une autre denrée
               </button>
-              <div className="mt-3 flex items-center justify-between rounded-xl bg-[var(--track)] px-4 py-2.5">
-                <span className="text-[12.5px] font-bold text-[var(--slate)]">Total collecté</span>
+              <div className="mt-3 flex items-center justify-between rounded-xl border-[1.5px] border-[#eb6834] bg-[#fdebd9] px-4 py-2.5">
+                <span className="text-[12.5px] font-bold text-[#b3541a]">Poids total collecté</span>
                 <span className="font-display text-[20px] font-black text-[var(--navy)]">{Math.round(rows.reduce((sum, r) => sum + rowKg(r), 0) * 10) / 10} kg</span>
               </div>
+              {!blMode && (() => {
+                // partenaire en grille : valeur totale du don calculée avec les prix de ses produits
+                const sm = subMap(subs);
+                const v = rows.reduce((sum, r) => sum + itemValue({ kg: rowKg(r), subcategory_id: r.sub || null, quantity: parseFloat(r.kg) || 0 }, sm).value, 0);
+                return v > 0 ? (
+                  <div className="mt-2 flex items-center justify-between rounded-xl border-[1.5px] border-[var(--good)] bg-[var(--good-bg)] px-4 py-2.5">
+                    <span className="text-[12.5px] font-bold text-[var(--navy)]">Valeur totale du don</span>
+                    <span className="font-display text-[20px] font-black text-[var(--good)]">{(Math.round(v * 100) / 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €</span>
+                  </div>
+                ) : null;
+              })()}
             </div>
           ) : s.kind === "stock" && !s.stockIn ? (
             <div>

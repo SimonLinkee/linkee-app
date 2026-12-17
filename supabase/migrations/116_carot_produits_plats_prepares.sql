@@ -12,16 +12,17 @@ begin
   for p in select id, name from public.partners where name ilike 'carot%' and deleted_at is null loop
     n := n + 1;
 
-    -- rejouable : on remplace les 4 produits s'ils existent déjà
+    -- rejouable : on remplace les 4 produits s'ils existent déjà (y compris l'ancienne version avec le poids dans le nom)
     delete from public.partner_subcategories
      where partner_id = p.id and category = 'Plats préparés'
-       and name in ('Boissons (345 g)', 'Plats individuels (350 g)', 'Entrées, soupes, salades (150 g)', 'Desserts individuels (150 g)');
+       and name in ('Boissons', 'Plats individuels', 'Entrées, soupes, salades', 'Desserts individuels',
+                    'Boissons (345 g)', 'Plats individuels (350 g)', 'Entrées, soupes, salades (150 g)', 'Desserts individuels (150 g)');
 
     insert into public.partner_subcategories (partner_id, category, name, unit, unit_price, unit_weight_kg) values
-      (p.id, 'Plats préparés', 'Boissons (345 g)',                  'unite', 0.60, 0.345),
-      (p.id, 'Plats préparés', 'Plats individuels (350 g)',         'unite', 4.25, 0.350),
-      (p.id, 'Plats préparés', 'Entrées, soupes, salades (150 g)',  'unite', 1.50, 0.150),
-      (p.id, 'Plats préparés', 'Desserts individuels (150 g)',      'unite', 1.30, 0.150);
+      (p.id, 'Plats préparés', 'Boissons',                  'unite', 0.60, 0.345),
+      (p.id, 'Plats préparés', 'Plats individuels',         'unite', 4.25, 0.350),
+      (p.id, 'Plats préparés', 'Entrées, soupes, salades',  'unite', 1.50, 0.150),
+      (p.id, 'Plats préparés', 'Desserts individuels',      'unite', 1.30, 0.150);
 
     update public.partners set valuation_mode = 'grille' where id = p.id;
     raise notice 'Carot'' trouvé : % (%) — 4 produits créés, mode Grille', p.name, p.id;
