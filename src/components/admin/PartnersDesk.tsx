@@ -14,6 +14,7 @@ import { PASSAGE_ITEMS, PassageIcon, type Passage } from "@/components/PassageIc
 import PartnerDocuments from "@/components/partner/PartnerDocuments";
 import PartnerValuation from "@/components/partner/PartnerValuation";
 import PartnerCollectes from "@/components/partner/PartnerCollectes";
+import PartnerValeursAConfirmer, { usePartnerPendingValues } from "@/components/partner/PartnerValeursAConfirmer";
 import BeneficiaryMap from "@/components/partner/BeneficiaryMap";
 import PartnerMap from "@/components/partner/PartnerMap";
 import AddressSearch from "@/components/AddressSearch";
@@ -461,7 +462,12 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
   const [openSections, setOpenSections] = useState<Set<string>>(new Set(["identite"]));
   useEffect(() => setFicheTab("fiche"), [currentId]);
   // volet ouvert (fiche partenaire en bulles) : il n'est valable que pour la fiche affichée, il se referme donc quand on change de partenaire
-  const [bubbleState, setBubbleState] = useState<{ id: string; key: string | null }>({ id: "", key: null });
+  // adresse ?fiche=<id>&volet=<clé> : ouvre directement ce volet (ex. « valeurs » depuis la notification « valeur à confirmer »)
+  const [bubbleState, setBubbleState] = useState<{ id: string; key: string | null }>(() => {
+    if (typeof window === "undefined") return { id: "", key: null };
+    const sp = new URL(window.location.href).searchParams;
+    return { id: sp.get("fiche") ?? "", key: sp.get("fiche") ? sp.get("volet") : null };
+  });
   const bubble = bubbleState.id === currentId ? bubbleState.key : null;
   const setBubble = (key: string | null) => setBubbleState({ id: currentId, key });
   const [autosaveVisible, setAutosaveVisible] = useState(false);
@@ -470,6 +476,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
   const list: Entity[] = tab === "partner" ? partners : beneficiaires;
   const current = useMemo(() => list.find((e) => e.id === currentId), [list, currentId]);
   const detailMode = !!current; // une fiche ouverte : elle remplace la liste (page à part, adresse ?fiche=…)
+  const pending = usePartnerPendingValues(current?.kind === "partner" ? current.id : null); // collectes réalisées dont la valeur du don est à confirmer
 
   // L'adresse de la page suit le partenaire ouvert (?fiche=<id>) : on peut la copier, la mettre en favori, et le bouton « précédent » revient à la liste.
   const urlFirst = useRef(true);
@@ -486,6 +493,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
     const url = new URL(window.location.href);
     if (currentId) url.searchParams.set("fiche", currentId);
     else url.searchParams.delete("fiche");
+    url.searchParams.delete("volet"); // le volet d'une notification ne vaut que pour l'ouverture de la fiche
     if (url.href !== window.location.href) window.history.pushState({}, "", url.href);
   }, [currentId, tab]);
 
@@ -748,7 +756,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
       info: { icon: "🏪", title: "Informations" }, rythme: { icon: "🗓️", title: "Rythme et créneaux" }, den: { icon: "🥖", title: "Denrées et logistique" },
       contacts: { icon: "👥", title: "Contacts" }, acces: { icon: "🔑", title: "Accès plateforme" }, decl: { icon: "📦", title: "Déclaration du don" },
       cerfa: { icon: "🧾", title: "Cerfa" }, val: { icon: "💶", title: "Valorisation" }, docs: { icon: "📁", title: "Documents" },
-      hist: { icon: "📈", title: "Historique des collectes" }, options: { icon: "⚙️", title: "Options" },
+      hist: { icon: "📈", title: "Historique des collectes" }, valeurs: { icon: "⚠️", title: "Valeurs à confirmer" }, options: { icon: "⚙️", title: "Options" },
       accueil: { icon: "🕘", title: "Horaires et équipements" }, profil: { icon: "🤝", title: "Profil de l'association" },
     };
     const pc = current && current.kind === "partner" ? current : null;
@@ -778,6 +786,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
           ...(readOnly ? [] : [{ key: "val", bg: "#e4f4e1", summary: "Prix par produit, valeur des dons" }]),
           { key: "docs", bg: "#e3f5f9", summary: "Porte-documents partagé" },
           { key: "hist", bg: "#fdf1d6", summary: "Collectes passées, poids, valeurs" },
+          { key: "valeurs", bg: "#fff1d6", summary: pending.loading ? "Vérification…" : pending.rows.length ? `${pending.rows.length} collecte${pending.rows.length > 1 ? "s" : ""} sans valeur${pending.rows.some((r) => r.overdue) ? " · à relancer" : ""}` : "Toutes les valeurs sont confirmées", warn: pending.rows.length > 0 },
           { key: "options", bg: "#f1ebe0", summary: [pc.aussiDepose ? "lieu de dépose" : "", pc.benevoleOnly ? "collecte citoyenne" : ""].filter(Boolean).join(" · ") || "Dépose, mode de collecte, cadre partenaire" },
         ] as Omit<Bubble, "icon" | "title">[]).map((b) => ({ ...b, ...BUBBLE_META[b.key] }))
       : [];
@@ -1039,6 +1048,7 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
           {current.kind === "beneficiaire" && (pm ? bubble === "docs" : ficheTab === "documents") && <PartnerDocuments key={current.id} beneficiaryId={current.id} role="admin" readOnly={readOnly} />}
           {current.kind === "partner" && (pm ? bubble === "val" : ficheTab === "valorisation") && !readOnly && <PartnerValuation key={current.id} partnerId={current.id} category={current.cat} canSetMode />}
           {current.kind === "partner" && (pm ? bubble === "hist" : ficheTab === "collectes") && <PartnerCollectes key={current.id} partnerId={current.id} cityId={cityId} category={current.cat} readOnly={readOnly} />}
+          {current.kind === "partner" && pm && bubble === "valeurs" && <PartnerValeursAConfirmer rows={pending.rows} loading={pending.loading} error={pending.error} readOnly={readOnly} onSaved={() => void pending.reload()} />}
 
           {(pm || ficheTab === "fiche") && (
           <>

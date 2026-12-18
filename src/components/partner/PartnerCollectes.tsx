@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { BAREME_SELECT, CAT_KEYS, CAT_LABELS, SUBCAT_SELECT, UNIT_LABEL, isCollectKind, itemValue, kgFromQuantity, mergeBareme, subMap, type Bareme, type SubCat, type Unit } from "@/lib/stats";
+import { BAREME_SELECT, CAT_KEYS, CAT_LABELS, SUBCAT_SELECT, UNIT_LABEL, isCollectKind, itemValue, kgFromQuantity, mergeBareme, subMap, summarize, type Bareme, type StatRow, type SubCat, type Unit, type ValuationMode } from "@/lib/stats";
 import { DOC_ACCEPT, DOC_SELECT, openDocument, uploadDocument, type DocRow } from "@/lib/documents";
 
 type Item = { id: string; denree: string | null; kg: number | string; subcategory_id: string | null; quantity: number | string | null; unit: string | null; value_snapshot: number | string | null };
-type Row = { id: string; scheduled_date: string; scheduled_time: string | null; kind: string; status: string; source: string; motif: string | null; collecte_items: Item[] | null };
+type Row = { id: string; scheduled_date: string; scheduled_time: string | null; kind: string; status: string; source: string; motif: string | null; don_value?: number | string | null; collecte_items: Item[] | null };
 
 const CAT_COLOR: Record<string, string> = Object.fromEntries(CAT_KEYS.map((k, i) => [CAT_LABELS[k], `var(--cat-${i + 1})`]));
 const fmtDay = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
@@ -26,6 +26,7 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
   const [subs, setSubs] = useState<SubCat[]>([]);
   const [baremes, setBaremes] = useState<Bareme[]>([]);
   const [docs, setDocs] = useState<DocRow[]>([]);
+  const [mode, setMode] = useState<ValuationMode>("grille");
   const [userId, setUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
@@ -50,17 +51,19 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
   async function load() {
     const { data: auth } = await supabase.auth.getUser();
     setUserId(auth.user?.id ?? null);
-    const [c, s, bm, d] = await Promise.all([
+    const [c, s, bm, d, pm] = await Promise.all([
       supabase
         .from("collectes")
-        .select("id,scheduled_date,scheduled_time,kind,status,source,motif,collecte_items!collecte_id(id,denree,kg,subcategory_id,quantity,unit,value_snapshot)")
+        .select("id,scheduled_date,scheduled_time,kind,status,source,motif,don_value,collecte_items!collecte_id(id,denree,kg,subcategory_id,quantity,unit,value_snapshot)")
         .eq("partner_id", partnerId)
         .order("scheduled_date", { ascending: false })
         .limit(1500),
       supabase.from("partner_subcategories").select(SUBCAT_SELECT).eq("partner_id", partnerId).order("created_at"),
       supabase.from("category_baremes").select(BAREME_SELECT).eq("partner_category", category).order("created_at"),
       supabase.from("documents").select(DOC_SELECT).eq("partner_id", partnerId).not("collecte_id", "is", null),
+      supabase.from("partners").select("valuation_mode").eq("id", partnerId).maybeSingle(),
     ]);
+    setMode((pm.data as { valuation_mode?: ValuationMode } | null)?.valuation_mode === "bl" ? "bl" : "grille");
     if (c.error) setMsg("Chargement impossible : " + c.error.message + " (la migration 013 est-elle passée ?)");
     setRows(((c.data ?? []) as unknown as Row[]).filter((r) => isCollectKind(r.kind)));
     setSubs(((s.data ?? []) as unknown as SubCat[]).map((x) => ({ ...x, unit_price: x.unit_price == null ? null : Number(x.unit_price), unit_weight_kg: x.unit_weight_kg == null ? null : Number(x.unit_weight_kg) })));
@@ -88,6 +91,12 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
   const upcoming = rows.filter((r) => r.status === "todo" && r.scheduled_date >= today && r.source !== "manual").sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
   const inPeriod = rows.filter((r) => !(r.status === "todo" && r.scheduled_date >= today) && r.status !== "todo").filter((r) => preset === "all" || (r.scheduled_date >= from && r.scheduled_date <= to));
 
+  // collectes réalisées dont la valeur n'est pas confirmée : même règle que le tableau de bord (summarize) ; la valeur d'une collecte (saisie / document) prime sur la grille
+  const sansIds = useMemo(() => {
+    const statRows: StatRow[] = rows.map((r) => ({ id: r.id, scheduled_date: r.scheduled_date, kind: r.kind, status: r.status, motif: r.motif, partner_id: partnerId, don_value: r.don_value ?? null, partners: { name: "", category, valuation_mode: mode }, collecte_items: r.collecte_items }));
+    return new Set(summarize(statRows, subMap(subs)).sansValeurRows.map((x) => x.id));
+  }, [rows, subs, mode, category, partnerId]);
+
   const enriched = inPeriod.map((r) => {
     const items = r.collecte_items ?? [];
     const kgByCat: Record<string, number> = {};
@@ -100,6 +109,8 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
       kgByCat[cat] = (kgByCat[cat] ?? 0) + k;
       value += itemValue(it, subsById).value;
     }
+    if (r.don_value != null) value = Number(r.don_value);
+    if (sansIds.has(r.id)) value = 0;
     return { r, kgByCat, value, kg, docs: docs.filter((d) => d.collecte_id === r.id && !d.category) };
   });
   const done = enriched.filter((e) => e.r.status === "collecte");
@@ -143,7 +154,7 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
     try {
       const col = await supabase
         .from("collectes")
-        .insert({ city_id: cityId, kind: "partner", partner_id: partnerId, scheduled_date: fDate, status: "collecte", source: "manual", sort_order: 0, duration_min: 0, done_at: new Date(fDate + "T12:00:00").toISOString() })
+        .insert({ city_id: cityId, kind: "partner", partner_id: partnerId, scheduled_date: fDate, status: "collecte", source: "manual", sort_order: 0, duration_min: 0, done_at: new Date(fDate + "T12:00:00").toISOString(), ...(value > 0 ? { don_value: Math.round(value * 100) / 100 } : {}) })
         .select("id")
         .single();
       if (col.error || !col.data) throw new Error(col.error?.message ?? "Création impossible");
@@ -388,6 +399,11 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
         ))}
       </div>
 
+      {done.some((e) => sansIds.has(e.r.id)) && (
+        <div className="mb-3 rounded-xl border border-[#f59e0b] bg-[#fff7e6] px-3.5 py-2.5 text-[12.5px] font-semibold text-[#92400e]">
+          ⚠️ {done.filter((e) => sansIds.has(e.r.id)).length} collecte{done.filter((e) => sansIds.has(e.r.id)).length > 1 ? "s" : ""} sans valeur du don sur cette période — saisis-les dans le volet « Valeurs à confirmer » de la fiche.
+        </div>
+      )}
       {loading && <p className="text-[13px] text-[var(--slate)]">Chargement…</p>}
       {!loading && enriched.length === 0 && <p className="rounded-xl border border-dashed border-[var(--border)] px-4 py-6 text-center text-[13px] text-[var(--slate)]">Aucune collecte sur cette période.</p>}
       <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)]">
@@ -424,7 +440,13 @@ export default function PartnerCollectes({ partnerId, cityId, category, readOnly
                   </div>
                 )}
               </div>
-              {r.status === "collecte" && <div className="w-[100px] flex-none text-right font-display text-[15px] font-extrabold text-[var(--navy)]">{fmtEur(value)}</div>}
+              {r.status === "collecte" && (sansIds.has(r.id) ? (
+                <div className="w-[100px] flex-none text-right">
+                  <span className="inline-block rounded-[40px] bg-[#fde7c2] px-2.5 py-0.5 text-[11px] font-bold text-[#92400e]">Valeur à confirmer</span>
+                </div>
+              ) : (
+                <div className="w-[100px] flex-none text-right font-display text-[15px] font-extrabold text-[var(--navy)]">{fmtEur(value)}</div>
+              ))}
             </div>
           );
         })}
