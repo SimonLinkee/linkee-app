@@ -14,6 +14,7 @@ import type { MapPoint } from "@/components/RouteMap";
 import { formatCreneaux, slotsForDate, type Creneaux } from "@/lib/creneaux";
 import { canAdminCity } from "@/lib/roles";
 import DayLinks from "@/components/planning/DayLinks";
+import VehicleBoard, { type BoardPlace } from "@/components/planning/VehicleBoard";
 
 const RouteMap = dynamic(() => import("@/components/RouteMap"), {
   ssr: false,
@@ -297,6 +298,32 @@ export default function PlanningPage() {
   const DEPOT_PLACE = depotPlace(stockAddress); // prise / dépose au stock : adresse du stock (celle de l'entrepôt si la ville n'en a pas d'autre)
   const DEPOT_IN_PLACE = depotInPlace(stockAddress);
   const [places, setPlaces] = useState<Place[]>([depotPlace(stockAddress)]);
+  // Plusieurs véhicules (migration 120) : actif seulement si la ville a au moins 2 véhicules « En service » dans Flotte ET que la migration est passée.
+  // Dans ce mode, la tournée détaillée (horaires, carte, statuts) est celle du véhicule choisi ; les autres arrêts sont dans le tableau « Tournées du jour ».
+  const [fleet, setFleet] = useState<{ id: string; name: string; plate: string | null; assigned_to: string | null }[] | null>(null);
+  const [multiOk, setMultiOk] = useState(false);
+  const [tourId, setTourId] = useState<string | null>(null);
+  const [boardKey, setBoardKey] = useState(0);
+  const multi = multiOk && !!fleet && fleet.length >= 2;
+  const tourVehicle = multi ? fleet.find((v) => v.id === tourId) ?? null : null;
+  useEffect(() => {
+    if (!cityId) return;
+    let live = true;
+    (async () => {
+      const vq = await supabase.from("vehicles").select("id,name,plate,assigned_to,statut:fiche->>statut").eq("city_id", cityId).order("created_at");
+      const list = ((vq.data ?? []) as unknown as { id: string; name: string; plate: string | null; assigned_to: string | null; statut: string | null }[])
+        .filter((v) => (v.statut ?? "En service") === "En service")
+        .map((v) => ({ id: v.id, name: v.name, plate: v.plate, assigned_to: v.assigned_to }));
+      const probe = list.length >= 2 ? await supabase.from("collectes").select("vehicle_id").limit(1) : null; // la colonne existe-t-elle ? (migration 120)
+      if (!live) return;
+      setMultiOk(list.length >= 2 && !!probe && !probe.error);
+      setFleet(list);
+      setTourId((prev) => (prev && list.some((v) => v.id === prev) ? prev : (list[0]?.id ?? null)));
+    })();
+    return () => {
+      live = false;
+    };
+  }, [supabase, cityId]);
   const [view, setView] = useState<"jour" | "semaine">("jour");
   const [currentDate, setCurrentDate] = useState(() => new Date());
   // deep link from the Stock screen: /planning?date=YYYY-MM-DD
@@ -488,7 +515,9 @@ export default function PlanningPage() {
     setLoadingDay(true);
     setStopsIso(null);
     dirty.current = false;
-    const { data, error } = await supabase.from("collectes").select(SELECT_DAY).eq("city_id", cityId ?? "").eq("scheduled_date", forIso).eq("source", "planning").order("sort_order");
+    let dayQuery = supabase.from("collectes").select(SELECT_DAY).eq("city_id", cityId ?? "").eq("scheduled_date", forIso).eq("source", "planning");
+    if (multi && tourId) dayQuery = dayQuery.eq("vehicle_id", tourId); // plusieurs véhicules : la tournée détaillée est celle du véhicule choisi
+    const { data, error } = await dayQuery.order("sort_order");
     if (isoRef.current !== forIso) return; // on a changé de jour entre-temps : ce chargement n'est plus le bon
     if (error) fail("Chargement impossible", error.message);
     const list = ((data ?? []) as unknown as DbCollecte[]).map((r) => rowToStop(r, stockAddress));
@@ -589,7 +618,7 @@ export default function PlanningPage() {
     const forIso = iso;
     const { data, error } = await supabase
       .from("collectes")
-      .insert({ city_id: cityId, kind: "mission", label: "Mission", comment: text, address: address || null, scheduled_date: forIso, sort_order: stops.length, status: "todo", duration_min: duration })
+      .insert({ city_id: cityId, kind: "mission", label: "Mission", comment: text, address: address || null, scheduled_date: forIso, sort_order: stops.length, status: "todo", duration_min: duration, ...(multi && tourId ? { vehicle_id: tourId } : {}) })
       .select("id")
       .single();
     if (error || !data) return fail("Ajout impossible", (error?.message ?? "erreur inconnue") + hint);
@@ -753,6 +782,7 @@ export default function PlanningPage() {
     setChecklistOverride((data?.items as ChecklistItem[] | undefined) ?? null);
   }
   async function loadWeek() {
+    setBoardKey((k) => k + 1); // le tableau « Tournées du jour » se recharge à chaque changement du planning
     const monday = new Date(currentDate);
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     const sunday = new Date(monday);
@@ -778,13 +808,19 @@ export default function PlanningPage() {
   useEffect(() => {
     if (!cityId) return;
     isoRef.current = iso;
-    loadDay();
     loadDayStart();
     loadOverride();
     loadWeek();
     loadRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cityId, iso]);
+  // la tournée détaillée se (re)charge au changement de jour ou de véhicule, une fois la flotte connue
+  useEffect(() => {
+    if (!cityId || fleet === null) return;
+    isoRef.current = iso;
+    loadDay();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cityId, iso, fleet, multi, tourId]);
 
   // Les arrêts réguliers (partenaires « Régulier », associations à créneau fixe, déchetterie de Lyon) ne sont plus
   // ajoutés à l'ouverture d'un jour : ils sont créés une fois par mois, d'un bloc, par generate_planning_month
@@ -916,6 +952,7 @@ export default function PlanningPage() {
         duration_min: stopDuration,
         denree: extra.denree ?? null,
         volume_kg: extra.volume ?? null,
+        ...(multi && tourId ? { vehicle_id: tourId } : {}), // plusieurs véhicules : le point rejoint la tournée affichée
       })
       .select("id")
       .single();
@@ -973,7 +1010,7 @@ export default function PlanningPage() {
     if (!cityId) return showToast("Aucune ville n'est associée à ton compte.");
     const { data, error } = await supabase
       .from("collectes")
-      .insert({ city_id: cityId, kind: "pause", label: "Pause déjeuner", scheduled_date: iso, sort_order: stops.length, status: "todo", duration_min: LUNCH_DEFAULT_DURATION })
+      .insert({ city_id: cityId, kind: "pause", label: "Pause déjeuner", scheduled_date: iso, sort_order: stops.length, status: "todo", duration_min: LUNCH_DEFAULT_DURATION, ...(multi && tourId ? { vehicle_id: tourId } : {}) })
       .select("id")
       .single();
     if (error || !data) return fail("Ajout impossible", error?.message ?? "erreur inconnue (la migration 031 est-elle passée ?)");
@@ -1029,6 +1066,7 @@ export default function PlanningPage() {
     const { error } = await supabase.from("collectes").delete().eq("id", id);
     if (error) return fail("Suppression impossible", error.message);
     editStops((prev) => prev.filter((s) => s.id !== id));
+    setBoardKey((k) => k + 1);
   }
   function updateDuration(idx: number, value: number) {
     editStops((prev) => prev.map((s, i) => (i === idx ? { ...s, duration: Math.max(0, value) } : s)));
@@ -1062,6 +1100,11 @@ export default function PlanningPage() {
     if (error) return fail("Copie impossible", error.message);
     if (!data || data.length === 0) return showToast(`Aucune tournée le ${fmtDayLabel(prev)} à recopier.`);
     const present = new Set(stops.filter((x) => x.kind === "dropoff" && x.beneficiaryId && x.dbStatus !== "annule").map((x) => x.beneficiaryId));
+    if (multi) {
+      // plusieurs véhicules : les déposes déjà au planning ce jour-là sont sur d'autres tournées ; les arrêts recopiés arrivent dans « Points du jour »
+      const ex = await supabase.from("collectes").select("beneficiary_id").eq("city_id", cityId).eq("scheduled_date", iso).eq("source", "planning").eq("kind", "dropoff").neq("status", "annule");
+      for (const r of (ex.data ?? []) as { beneficiary_id: string | null }[]) if (r.beneficiary_id) present.add(r.beneficiary_id);
+    }
     const rows = data.filter((r) => !(r.kind === "dropoff" && r.beneficiary_id && present.has(r.beneficiary_id))).map((r, i) => ({ ...r, city_id: cityId, scheduled_date: iso, sort_order: i, status: "todo" }));
     const { error: e2 } = await supabase.from("collectes").insert(rows);
     if (e2) return fail("Copie impossible", e2.message);
@@ -1200,6 +1243,30 @@ export default function PlanningPage() {
                 ))}
               </div>
             </div>
+          )}
+          {multi && cityId && fleet && (
+            <VehicleBoard
+              supabase={supabase}
+              cityId={cityId}
+              iso={iso}
+              canEdit={!ro}
+              fleet={fleet}
+              selectedId={tourId}
+              onSelect={setTourId}
+              refreshKey={boardKey}
+              places={places
+                .filter((p) => (p.kind === "partner" && !p.citizen) || p.kind === "dropoff")
+                .map<BoardPlace>((p) => ({ key: p.key, kind: p.kind as "partner" | "dropoff", name: p.name, cat: p.cat, partnerId: p.partnerId, beneficiaryId: p.beneficiaryId, creneaux: p.creneaux, duration: p.duration }))}
+              onChanged={(ids) => {
+                if (tourId && ids.includes(tourId)) {
+                  // la tournée affichée a changé : on annule l'enregistrement différé de l'ancien ordre, puis on la recharge
+                  if (persistTimer.current) window.clearTimeout(persistTimer.current);
+                  dirty.current = false;
+                  void loadDay();
+                }
+                void loadWeek();
+              }}
+            />
           )}
           {!ro && pendingReqs.length > 0 && (
             <div className="mb-3 rounded-2xl border-[1.5px] border-[var(--client-req)] bg-[var(--client-req-bg)] p-4">
@@ -1358,7 +1425,7 @@ export default function PlanningPage() {
           )}
 
           <div className="mb-[18px] rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-[18px] shadow-[var(--shadow)]">
-            <h3 className="mb-0.5 font-display text-base font-extrabold">Itinéraire du jour</h3>
+            <h3 id="tour-detail" className="mb-0.5 scroll-mt-4 font-display text-base font-extrabold">Itinéraire du jour{tourVehicle ? ` — ${tourVehicle.name}` : ""}</h3>
             <p className="mb-2.5 text-[11.5px] text-[var(--slate)] italic">
               {activeRoute
                 ? `Itinéraire routier réel (${activeRoute.provider === "ors" ? "OpenRouteService" : "OSRM"} · fond OpenStreetMap), retour au dépôt inclus. Temps de trajet majorés de 15 % pour la circulation.`
@@ -1431,9 +1498,9 @@ export default function PlanningPage() {
 
             {!loadingDay && stops.length === 0 && (
               <div className="rounded-2xl border-[1.5px] border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-8 text-center text-[13px] text-[var(--slate)]">
-                Aucune collecte planifiée ce jour.
+                {tourVehicle ? `Aucun arrêt sur la tournée « ${tourVehicle.name} » ce jour. Glisse des points depuis le tableau « Tournées du jour ».` : "Aucune collecte planifiée ce jour."}
                 <div className="mt-3 flex flex-wrap justify-center gap-2.5">
-                  {!ro && (
+                  {!ro && !multi && (
                     <button type="button" onClick={copyFromLastWeek} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[13px] font-bold text-[var(--panel-fg)]">
                       Recopier la tournée de la semaine dernière
                     </button>
