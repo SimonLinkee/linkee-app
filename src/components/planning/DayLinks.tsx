@@ -10,7 +10,7 @@ type Rel = { name: string } | { name: string }[] | null;
 type LinkRow = {
   id: string; status: string; kg_estime: number; weight_actual: number | null; is_fresh: boolean; denree: string | null;
   window_from: string; window_to: string; linker_id: string | null; created_at: string; accepted_at: string | null;
-  team_note: string | null; motif: string | null; beneficiary_id: string | null; items: { denree: string; name: string; kg: number }[] | null;
+  team_note: string | null; motif: string | null; beneficiary_id: string | null; items: { denree: string; name: string; kg: number }[] | null; items_source?: string | null;
   partners: Rel; beneficiaries: Rel;
 };
 type LinkerRow = { id: string; level: number; cold_ok: boolean; profiles: Profile | Profile[] | null };
@@ -37,13 +37,14 @@ export default function DayLinks({ cityId, day, canAssign, refresh = 0 }: { city
   const [draft, setDraft] = useState({ text: "", kg: "", from: "", to: "", dest: "" });
 
   const load = useCallback(async () => {
+    const cols = "id,status,kg_estime,weight_actual,is_fresh,denree,window_from,window_to,linker_id,created_at,accepted_at,team_note,motif,beneficiary_id,items,partners(name),beneficiaries(name)";
+    const fetchLinks = async () => {
+      let r = await supabase.from("links").select(cols + ",items_source").eq("city_id", cityId).eq("window_date", day).order("window_from");
+      if (r.error) r = (await supabase.from("links").select(cols).eq("city_id", cityId).eq("window_date", day).order("window_from")) as typeof r; // avant la migration 117
+      return r;
+    };
     const [l, k, b] = await Promise.all([
-      supabase
-        .from("links")
-        .select("id,status,kg_estime,weight_actual,is_fresh,denree,window_from,window_to,linker_id,created_at,accepted_at,team_note,motif,beneficiary_id,items,partners(name),beneficiaries(name)")
-        .eq("city_id", cityId)
-        .eq("window_date", day)
-        .order("window_from"),
+      fetchLinks(),
       supabase.from("linkers").select("id,level,cold_ok,profiles(full_name,email)").eq("city_id", cityId),
       supabase.from("beneficiaries").select("id,name").eq("city_id", cityId).eq("active", true).is("deleted_at", null).order("name"),
     ]);
@@ -152,7 +153,7 @@ export default function DayLinks({ cityId, day, canAssign, refresh = 0 }: { city
                   <button type="button" title="Supprimer définitivement" onClick={() => void removeLink(l)} className="h-8 rounded-[10px] border border-[var(--border)] px-2 text-[12px] font-bold text-[var(--slate)]">🗑</button>
                 </span>
               )}
-              {(l.items ?? []).length > 0 && <div className="basis-full rounded-lg bg-[var(--turquoise-bg,#e3f5f9)] px-2 py-1 text-[12px] font-semibold text-[#0e6b7a]">🧺 Récupéré par le Linker : {(l.items ?? []).map((i) => `${i.name || i.denree} ${i.kg} kg`).join(" · ")}</div>}
+              {(l.items ?? []).length > 0 && <div className="basis-full rounded-lg bg-[var(--turquoise-bg,#e3f5f9)] px-2 py-1 text-[12px] font-semibold text-[#0e6b7a]">🧺 {l.items_source === "partenaire" ? "Déclaration du partenaire confirmée par le Linker" : "Récupéré par le Linker"} : {(l.items ?? []).map((i) => `${i.name || i.denree} ${i.kg} kg`).join(" · ")}</div>}
               {l.team_note && panel?.id !== l.id && <div className="basis-full rounded-lg border border-[#e2b93b] bg-[#fff4c9] px-2 py-1 text-[12px] font-semibold text-[#5b4300]">💬 {l.team_note}{l.linker_id ? " · visible par le Linker" : ""}</div>}
               {l.status === "annulee" && l.motif && <div className="basis-full text-[11.5px] font-semibold text-[var(--critical)]">Motif : {l.motif}</div>}
               {panel?.id === l.id && panel.mode === "note" && (

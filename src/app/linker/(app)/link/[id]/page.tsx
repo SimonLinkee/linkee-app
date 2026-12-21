@@ -9,6 +9,14 @@ import { signedUrls } from "@/lib/photos";
 import { accessChips, fetchLinkerLinks, type LinkerLink, type PhoneContact } from "@/lib/linker/linkerLinks";
 
 const DENREES = ["Boulangerie", "Fruits et légumes", "Produits frais", "Secs", "Plats préparés", "Autres"];
+type DeclItem = { denree?: string; kg?: number; note?: string; name?: string; quantity?: number; unit?: string };
+type Declaration = { items: DeclItem[]; value: number | string | null; note: string | null; nb_files: number | null; last_at: string };
+const declKg = (i: DeclItem) => Math.round((Number(i.kg) || 0) * 100) / 100;
+const declLabel = (i: DeclItem) => i.name || i.note || i.denree || "Produit";
+const declLinesFor = (d: Declaration) => d.items.map((i) => ({ denree: i.denree || "Autres", name: i.name || i.note || "", kg: declKg(i) > 0 ? String(declKg(i)) : "" }));
+const declaredLines = declLinesFor;
+/** La déclaration peut être confirmée telle quelle seulement si chaque ligne a un poids. */
+const declComplete = (d: Declaration) => d.items.length > 0 && d.items.every((i) => declKg(i) > 0);
 const fmtWin = (r: LinkerLink) => `${r.window_from.slice(0, 5)} – ${r.window_to.slice(0, 5)}`;
 const fmtDay = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 
@@ -43,6 +51,16 @@ export default function LinkFichePage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [confirmRelease, setConfirmRelease] = useState(false);
+  // ce que le partenaire a déclaré depuis son lien pour ce Link (migration 117) : le Linker le confirme, ou corrige / complète lui-même
+  const [decl, setDecl] = useState<Declaration | null>(null);
+  const [correcting, setCorrecting] = useState(false);
+
+  async function loadDecl(id: string) {
+    const d = await supabase.rpc("link_declaration", { p_link_id: id });
+    const r = (Array.isArray(d.data) ? d.data[0] : d.data) as Declaration | null | undefined;
+    setDecl(!d.error && r && Array.isArray(r.items) ? r : null);
+    return !d.error && r && Array.isArray(r.items) ? r : null;
+  }
 
   async function load() {
     const all = await fetchLinkerLinks(supabase);
@@ -51,7 +69,8 @@ export default function LinkFichePage() {
     if (r && (r.status === "collectee" || r.status === "acceptee")) {
       const own = await supabase.from("links").select("items").eq("id", r.id).maybeSingle();
       const saved = (own.data as { items?: { denree: string; name: string; kg: number }[] | null } | null)?.items ?? [];
-      setLines((cur) => cur.length ? cur : saved.length ? saved.map((i) => ({ denree: i.denree, name: i.name ?? "", kg: String(i.kg) })) : [{ denree: DENREES.includes(r.denree ?? "") ? (r.denree as string) : "Boulangerie", name: "", kg: String(r.kg_estime) }]);
+      const declared = r.linker_id === linker?.id ? await loadDecl(r.id) : null;
+      setLines((cur) => cur.length ? cur : saved.length ? saved.map((i) => ({ denree: i.denree, name: i.name ?? "", kg: String(i.kg) })) : declared?.items.length ? declaredLines(declared) : [{ denree: DENREES.includes(r.denree ?? "") ? (r.denree as string) : "Boulangerie", name: "", kg: String(r.kg_estime) }]);
     }
     setLoading(false);
     if (r?.photo_paths?.length) signedUrls(supabase, r.photo_paths).then((urls) => setPhotoUrls(urls.filter(Boolean)));
@@ -104,14 +123,16 @@ export default function LinkFichePage() {
   }
   const kgOf = (l: Line) => parseFloat(l.kg.replace(",", ".")) || 0;
   const total = Math.round(lines.reduce((a, l) => a + kgOf(l), 0) * 100) / 100;
-  async function deliver() {
-    const filled = lines.filter((l) => kgOf(l) > 0);
+  /** validated = le Linker confirme la déclaration du partenaire telle quelle (lignes du partenaire) ; sinon il livre ce qu'il a noté lui-même */
+  async function deliver(validated = false) {
+    const src: Line[] = validated && decl ? declLinesFor(decl) : lines;
+    const filled = src.filter((l) => kgOf(l) > 0);
     if (!filled.length) return setErr("Note au moins un produit avec son poids.");
-    const w = total;
+    const w = Math.round(filled.reduce((a, l) => a + kgOf(l), 0) * 100) / 100;
     setBusy(true);
     setErr("");
-    const sv = await supabase.rpc("set_link_items", { p_link_id: row!.id, p_items: filled.map((l) => ({ denree: l.denree, name: l.name.trim(), kg: kgOf(l) })) });
-    if (sv.error) { setBusy(false); return setErr("Contenu non enregistré : " + sv.error.message + " (la migration 111 est-elle passée ?)"); }
+    const sv = await supabase.rpc("set_link_items", { p_link_id: row!.id, p_items: filled.map((l) => ({ denree: l.denree, name: l.name.trim(), kg: kgOf(l) })), ...(validated ? { p_validated: true } : {}) });
+    if (sv.error) { setBusy(false); return setErr("Contenu non enregistré : " + sv.error.message + " (la migration 117 est-elle passée ?)"); }
     const { error } = await supabase.rpc("deliver_link", { p_link_id: row!.id, p_weight: w });
     setBusy(false);
     if (error) return setErr(error.message);
@@ -240,10 +261,47 @@ export default function LinkFichePage() {
           </>
         )}
 
-        {mine && row.status === "collectee" && (
+        {mine && row.status === "collectee" && decl && !correcting && (
+          <div className="mt-3 rounded-[16px] border-2 border-[var(--good)] bg-[var(--good-bg)] p-3">
+            <div className="font-display text-[15px] font-extrabold text-[var(--navy)]">📋 {row.partner_name} a déclaré ce don</div>
+            <p className="mt-0.5 text-[12px] font-semibold text-[var(--slate)]">Compare avec ce que tu as réellement récupéré : si c&apos;est bon, confirme en un clic ; sinon corrige.</p>
+            <ul className="mt-2 flex flex-col gap-1.5">
+              {decl.items.map((i, k) => (
+                <li key={k} className="flex items-center gap-2 rounded-[12px] bg-white px-3 py-2 text-[13.5px] font-semibold text-[var(--navy)] shadow">
+                  <span className="min-w-0 flex-1">{declLabel(i)}{i.quantity && i.unit && i.unit !== "kg" ? <span className="text-[var(--slate)]"> · {i.quantity} {i.unit === "unite" ? "unité(s)" : i.unit}</span> : null}{i.name && i.denree ? <span className="block text-[11.5px] text-[var(--slate)]">{i.denree}</span> : null}</span>
+                  <span className="flex-none font-display text-[16px] font-black">{declKg(i) > 0 ? `${declKg(i).toLocaleString("fr-FR")} kg` : "poids ?"}</span>
+                </li>
+              ))}
+            </ul>
+            {Number(decl.value) > 0 && <p className="mt-2 text-[12.5px] font-bold text-[var(--navy)]">Valeur déclarée : {Number(decl.value).toLocaleString("fr-FR")} €</p>}
+            {decl.note && <p className="mt-1 text-[12.5px] font-semibold text-[var(--slate)]">💬 {decl.note}</p>}
+            {(decl.nb_files ?? 0) > 0 && <p className="mt-1 text-[12px] font-semibold text-[var(--slate)]">📎 {decl.nb_files} document(s) joint(s) (visibles par l&apos;antenne)</p>}
+            {err && <p className="mt-2 rounded-[12px] bg-[var(--critical-bg)] px-3 py-2 text-[12.5px] font-bold text-[var(--critical)]">{err}</p>}
+            {declComplete(decl) ? (
+              <button type="button" disabled={busy} onClick={() => deliver(true)} className="mt-3 flex min-h-[52px] w-full items-center justify-center rounded-[40px] bg-[var(--good)] px-3 text-center font-display text-[15px] font-bold text-white disabled:opacity-60">
+                ✅ C&apos;est exact : je confirme et je livre
+              </button>
+            ) : (
+              <p className="mt-3 rounded-[12px] bg-[#fff7dd] px-3 py-2 text-[12.5px] font-bold text-[var(--navy)]">Il manque un poids sur au moins une ligne : pèse et complète ci-dessous.</p>
+            )}
+            <button type="button" onClick={() => setCorrecting(true)} className="mt-2 flex min-h-[46px] w-full items-center justify-center rounded-[40px] border-2 border-[var(--border)] bg-white px-3 font-display text-[14px] font-bold text-[var(--navy)]">
+              ✏️ Ce n&apos;est pas exact : je corrige / complète
+            </button>
+          </div>
+        )}
+
+        {mine && row.status === "collectee" && (!decl || correcting || !declComplete(decl)) && (
           <div className="mt-3 rounded-[16px] bg-[#fff7dd] p-3">
             <div className="font-display text-[15px] font-extrabold text-[var(--navy)]">🧺 Note ce que tu as récupéré</div>
-            <p className="mt-0.5 text-[12px] font-semibold text-[var(--slate)]">Une ligne par produit : la catégorie, le nom (facultatif, ex. « pains spéciaux ») et le poids en kg.</p>
+            {decl ? (
+              <p className="mt-0.5 text-[12px] font-semibold text-[var(--slate)]">Les lignes du partenaire sont déjà là : change un poids, retire ou ajoute un produit, puis livre.</p>
+            ) : (
+              <div className="mt-1 flex items-center gap-2 rounded-[12px] bg-white px-3 py-2 text-[12px] font-semibold text-[var(--slate)]">
+                <span className="min-w-0 flex-1">Le partenaire n&apos;a rien déclaré pour l&apos;instant : note toi-même ce que tu as récupéré.</span>
+                <button type="button" disabled={busy} onClick={async () => { const d = await loadDecl(row.id); if (d?.items.length && !lines.some((l) => l.name || (parseFloat(l.kg.replace(",", ".")) || 0) !== Number(row.kg_estime))) setLines(declLinesFor(d)); }} className="flex-none rounded-[40px] border-2 border-[var(--border)] bg-white px-3 py-1.5 text-[12px] font-bold text-[var(--navy)]">🔄 Revérifier</button>
+              </div>
+            )}
+            <p className="mt-1.5 text-[12px] font-semibold text-[var(--slate)]">Une ligne par produit : la catégorie, le nom (facultatif, ex. « pains spéciaux ») et le poids en kg.</p>
             <div className="mt-2 flex flex-col gap-2">
               {lines.map((l, i) => (
                 <div key={i} className="rounded-[14px] bg-white p-2.5 shadow">
@@ -261,9 +319,12 @@ export default function LinkFichePage() {
             <button type="button" onClick={() => setLines((p) => [...p, { denree: "Boulangerie", name: "", kg: "" }])} className="mt-2 w-full rounded-[40px] border-2 border-dashed border-[var(--border)] py-2.5 text-[13.5px] font-bold text-[var(--navy)]">+ Ajouter un produit</button>
             <div className="mt-2.5 text-center font-display text-[18px] font-black text-[var(--navy)]">Total : {total.toLocaleString("fr-FR")} kg</div>
             {err && <p className="mt-2 rounded-[12px] bg-[var(--critical-bg)] px-3 py-2 text-[12.5px] font-bold text-[var(--critical)]">{err}</p>}
-            <button type="button" disabled={busy} onClick={deliver} className="mt-3 flex min-h-[52px] w-full items-center justify-center rounded-[40px] bg-[var(--good)] font-display text-[16px] font-bold text-white disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={() => deliver(false)} className="mt-3 flex min-h-[52px] w-full items-center justify-center rounded-[40px] bg-[var(--good)] font-display text-[16px] font-bold text-white disabled:opacity-60">
               ✅ Livré à l&apos;association
             </button>
+            {decl && correcting && declComplete(decl) && (
+              <button type="button" onClick={() => setCorrecting(false)} className="mt-2 w-full py-2 text-center text-[12.5px] font-bold text-[var(--slate)] underline">← Finalement, la déclaration du partenaire est exacte</button>
+            )}
           </div>
         )}
 
