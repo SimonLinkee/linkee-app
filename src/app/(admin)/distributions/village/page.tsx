@@ -11,7 +11,7 @@ import PhotoStrip from "@/components/PhotoStrip";
 import AddressSearch from "@/components/AddressSearch";
 
 // Village associatif : outil de suivi des relations avec les associations et institutions qui interviennent sur les
-// distributions (ou avec lesquelles on collabore). Migrations 015 (base) et 060 (suivi : statut, contacts, interventions
+// distributions (ou avec lesquelles on collabore). Migrations 015 (base), 060 et 118 (suivi : statut, contacts, interventions
 // planifiées). Deux vues : « Suivi des relations » (tableau + fiche en accordéon) et « Prochaines interventions » (agenda).
 
 const ORANGE = "#eb6834";
@@ -49,6 +49,9 @@ const STATUS: { k: string; label: string; bg: string; fg: string }[] = [
   { k: "en_cours", label: "En cours", bg: "var(--good-bg)", fg: "var(--good)" },
   { k: "en_attente", label: "En attente", bg: "var(--warn-bg)", fg: "var(--warn)" },
   { k: "bientot", label: "Bientôt", bg: "rgba(42,120,214,0.14)", fg: "#2a78d6" },
+  { k: "a_contacter", label: "À contacter", bg: "var(--warn-bg)", fg: "var(--warn)" },
+  { k: "a_relancer", label: "À relancer", bg: "var(--critical-bg)", fg: "var(--critical)" },
+  { k: "venus_une_fois", label: "Venus une fois", bg: "var(--good-bg)", fg: "var(--good)" },
   { k: "termine", label: "Terminé", bg: "var(--track)", fg: "var(--slate)" },
 ];
 const statusOf = (k: string | null) => STATUS.find((s) => s.k === k) ?? null;
@@ -169,7 +172,7 @@ export default function VillagePage() {
   const needsFollowUp = (a: Assoc) => {
     if (a.archived) return false;
     const due = !!a.next_action_date && a.next_action_date <= today;
-    const open = a.relation_status === "en_cours" || a.relation_status === "en_attente" || a.relation_status === "bientot";
+    const open = a.relation_status === "en_cours" || a.relation_status === "en_attente" || a.relation_status === "bientot" || a.relation_status === "a_contacter" || a.relation_status === "a_relancer";
     const ln = lastNote.get(a.id);
     const stale = open && !nextVisit.has(a.id) && (!ln || daysSince(ln) > STALE_DAYS);
     return due || stale;
