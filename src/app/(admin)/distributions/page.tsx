@@ -9,6 +9,8 @@ import PhotoStrip from "@/components/PhotoStrip";
 import ComparatifTabs from "@/components/distribution/ComparatifTabs";
 import ImportSheet, { type ImportResult } from "@/components/distribution/ImportSheet";
 import { STATUS_UI, distribStatus, isoToday } from "@/lib/distributions";
+import AddressSearch from "@/components/AddressSearch";
+import { canAdminCity } from "@/lib/roles";
 
 /* ---------------- types ---------------- */
 type DbStatus = "prevue" | "distribuee" | "annulee";
@@ -162,6 +164,8 @@ function dbToDraft(d: DbDist): Draft {
   };
 }
 
+const NEW_PLACE = "__nouveau__";
+
 export default function DistributionsPage() {
   const supabase = useMemo(() => createClient(), []);
   const { cityId, city, role } = useCity(); // the page remounts when the city changes
@@ -180,6 +184,10 @@ export default function DistributionsPage() {
   const [newOpen, setNewOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [newPlace, setNewPlace] = useState("");
+  const [newName, setNewName] = useState(""); // « Autre lieu » : nom et adresse précisés à la création
+  const [newAddress, setNewAddress] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [byHand, setByHand] = useState(false); // ville où les distributions ne sont pas créées automatiquement (migration 124)
   const [newDate, setNewDate] = useState(isoOf(new Date()));
   const dirty = useRef(false);
   const timer = useRef<number | null>(null);
@@ -191,6 +199,8 @@ export default function DistributionsPage() {
   async function load() {
     if (!cityId) return;
     const since = isoOf(new Date(Date.now() - 180 * 86400000));
+    const cf = await supabase.from("cities").select("auto_distributions").eq("id", cityId).maybeSingle();
+    setByHand(!cf.error && (cf.data as { auto_distributions?: boolean } | null)?.auto_distributions === false);
     const bq = await supabase.from("beneficiaries").select("id,name,category,address,fiche").eq("city_id", cityId).is("deleted_at", null).order("name");
     const pl = ((bq.data ?? []) as { id: string; name: string; category: string | null; address: string | null; fiche: { pinned?: boolean } | null }[])
       .filter((b) => b.category === "Distribution Linkee" || b.fiche?.pinned)
@@ -567,14 +577,34 @@ export default function DistributionsPage() {
   }
 
   async function createNew() {
-    if (!cityId || !newPlace || !newDate) return;
-    const exists = entries.find((e) => e.key === `${newPlace}|${newDate}`);
+    if (!cityId || !newPlace || !newDate || creating) return;
+    let placeId = newPlace;
+    if (newPlace === NEW_PLACE) {
+      const name = newName.trim();
+      const address = newAddress.trim();
+      if (!name || !address) return setMsg("Précise le nom et l'adresse du lieu de distribution.");
+      // un lieu du même nom existe déjà : on le reprend au lieu de le créer en double
+      const known = places.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+      if (known) placeId = known.id;
+      else {
+        setCreating(true);
+        const ins = await supabase.from("beneficiaries").insert({ city_id: cityId, name, address, category: "Distribution Linkee", fiche: { pinned: true } }).select("id").single();
+        setCreating(false);
+        if (ins.error || !ins.data) return setMsg("Lieu non créé : " + (ins.error?.message ?? "erreur"));
+        placeId = ins.data.id as string;
+        await load();
+      }
+      setNewName("");
+      setNewAddress("");
+      setNewPlace(placeId);
+    }
+    const exists = entries.find((e) => e.key === `${placeId}|${newDate}`);
     setNewOpen(false);
     if (exists) return open(exists);
     await flush();
-    setSelKey(`${newPlace}|${newDate}`);
+    setSelKey(`${placeId}|${newDate}`);
     dirty.current = false;
-    setDraft({ beneficiaryId: newPlace, date: newDate, registered: "", presence: "80", baskets: "", volunteers: "", coordinators: "", flTarget: "", status: "prevue", cancelReason: "", cancelledAt: null, cancelledBy: null, receivedOk: false, photoPaths: [], eventPhotos: [], interventions: [], comment: "", lines: [] });
+    setDraft({ beneficiaryId: placeId, date: newDate, registered: "", presence: "80", baskets: "", volunteers: "", coordinators: "", flTarget: "", status: "prevue", cancelReason: "", cancelledAt: null, cancelledBy: null, receivedOk: false, photoPaths: [], eventPhotos: [], interventions: [], comment: "", lines: [] });
     edit((d) => d); // creates it right away
   }
 
@@ -618,7 +648,7 @@ export default function DistributionsPage() {
       <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-[32px] leading-none font-black">Distributions Linkee</h1>
-          <p className="mt-1 text-[13.5px] text-[var(--slate)]">Suivi des distributions de {city?.name ?? "la ville"} : inscrits, paniers, produits distribués. Les livraisons du planning apparaissent ici automatiquement.</p>
+          <p className="mt-1 text-[13.5px] text-[var(--slate)]">Suivi des distributions de {city?.name ?? "la ville"} : inscrits, paniers, produits distribués. {byHand ? "Les distributions ne sont pas créées automatiquement : crée chacune avec « Nouvelle distribution » et précise le lieu." : "Les livraisons du planning apparaissent ici automatiquement."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/saisie-mobile" className="flex items-center gap-1.5 rounded-[40px] border-[1.5px] border-[#2a78d6] px-4 py-[8px] font-display text-[13.5px] font-bold text-[#2a78d6]">
@@ -659,16 +689,29 @@ export default function DistributionsPage() {
             <select className={fieldCls} value={newPlace} onChange={(e) => setNewPlace(e.target.value)}>
               <option value="">Choisir…</option>
               {places.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
+                <option key={p.id} value={p.id}>{p.name}{p.address ? ` — ${p.address}` : ""}</option>
               ))}
+              {canAdminCity(role) && <option value={NEW_PLACE}>+ Autre lieu (à préciser)</option>}
             </select>
-            {places.length === 0 && <p className="mt-1 text-[11.5px] text-[var(--slate)]">Aucun lieu : dans Bénéficiaires, mets la catégorie « Distribution Linkee » sur une fiche.</p>}
+            {places.length === 0 && <p className="mt-1 text-[11.5px] text-[var(--slate)]">{canAdminCity(role) ? "Aucun lieu enregistré : choisis « Autre lieu » pour le préciser." : "Aucun lieu : dans Bénéficiaires, mets la catégorie « Distribution Linkee » sur une fiche."}</p>}
           </div>
           <div>
             <label className={labelCls}>Date</label>
             <input type="date" className={fieldCls} value={newDate} onChange={(e) => setNewDate(e.target.value)} />
           </div>
-          <button type="button" onClick={createNew} disabled={!newPlace} className="rounded-[40px] bg-[#2a78d6] px-5 py-2.5 font-display text-[13.5px] font-bold text-white disabled:opacity-50">Créer</button>
+          <button type="button" onClick={createNew} disabled={!newPlace || creating || (newPlace === NEW_PLACE && (!newName.trim() || !newAddress.trim()))} className="rounded-[40px] bg-[#2a78d6] px-5 py-2.5 font-display text-[13.5px] font-bold text-white disabled:opacity-50">{creating ? "Création…" : "Créer"}</button>
+          {newPlace === NEW_PLACE && (
+            <div className="flex w-full flex-wrap gap-3">
+              <div className="min-w-[220px] flex-1">
+                <label className={labelCls}>Nom du lieu</label>
+                <input type="text" maxLength={120} className={fieldCls} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Ex : Résidence universitaire…" />
+              </div>
+              <div className="min-w-[260px] flex-[2]">
+                <label className={labelCls}>Adresse</label>
+                <AddressSearch className={fieldCls} value={newAddress} onChange={setNewAddress} onPick={(h) => setNewAddress(h.label)} placeholder="Numéro, rue, ville" />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -695,7 +738,7 @@ export default function DistributionsPage() {
             <span className="ml-auto text-[11.5px] text-[var(--slate)]">{shown.length} distribution{shown.length > 1 ? "s" : ""}</span>
           </div>
           {loading && <p className="text-[13px] text-[var(--slate)]">Chargement…</p>}
-          {!loading && shown.length === 0 && <p className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-3 text-[13px] text-[var(--slate)]">Aucune distribution. Planifie une dépose dans un lieu « Distribution Linkee », ou crée-en une avec le bouton en haut.</p>}
+          {!loading && shown.length === 0 && <p className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-3 text-[13px] text-[var(--slate)]">{byHand ? "Aucune distribution. Crée-la avec « Nouvelle distribution », en précisant le lieu." : "Aucune distribution. Planifie une dépose dans un lieu « Distribution Linkee », ou crée-en une avec le bouton en haut."}</p>}
           {filter === "all" ? (
             <>
               {upcoming.length > 0 && <div className="mb-1.5 text-[11px] font-bold tracking-[0.04em] text-[var(--slate)] uppercase">À venir · la prochaine en premier</div>}
