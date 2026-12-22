@@ -5,16 +5,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { geocode, type LatLng } from "@/lib/geocode";
 
 export type TourLayer = {
-  /** null = arrêts sans véhicule */
-  vehicleId: string | null;
+  /** null = arrêts hors tournée */
+  tourNo: number | null;
   points: { lat: number; lng: number; name: string; num: number; time: string | null; drop: boolean }[];
-  /** tracé routier, ou lignes droites tant qu'il n'est pas calculé (vide pour les arrêts sans véhicule) */
+  /** tracé routier, ou lignes droites tant qu'il n'est pas calculé (vide pour les arrêts hors tournée) */
   path: [number, number][];
 };
 
-type Stop = { vehicleId: string | null; name: string; kind: string; address: string; time: string | null; cancelled: boolean };
+type Stop = { tourNo: number | null; name: string; kind: string; address: string; time: string | null; cancelled: boolean };
 type Rel = { name: string; address: string | null };
-type Db = { kind: string; label: string | null; status: string; scheduled_time: string | null; vehicle_id: string | null; address?: string | null; partners: Rel | Rel[] | null; beneficiaries: Rel | Rel[] | null };
+type Db = { kind: string; label: string | null; status: string; scheduled_time: string | null; tour_no: number | null; address?: string | null; partners: Rel | Rel[] | null; beneficiaries: Rel | Rel[] | null };
 const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
 
 /** Tous les arrêts du jour, tournée par tournée, placés sur la carte avec leur itinéraire : sert la vue « Toutes les tournées ». */
@@ -29,7 +29,7 @@ export function useTourMap(
     stockAddress: string;
     dumpAddress: string;
     /** tournée dont la page calcule déjà l'itinéraire */
-    skip: string | null;
+    skip: number | null;
   },
 ): TourLayer[] {
   const [data, setData] = useState<{ key: string; stops: Stop[] } | null>(null);
@@ -44,7 +44,7 @@ export function useTourMap(
     (async () => {
       const { data: rows, error } = await supabase
         .from("collectes")
-        .select("kind,label,status,scheduled_time,vehicle_id,address,partners(name,address),beneficiaries(name,address)")
+        .select("kind,label,status,scheduled_time,tour_no,address,partners(name,address),beneficiaries(name,address)")
         .eq("city_id", cityId)
         .eq("scheduled_date", iso)
         .eq("source", "planning")
@@ -53,7 +53,7 @@ export function useTourMap(
       const stops = ((rows ?? []) as unknown as Db[]).map((r): Stop => {
         const rel = one(r.partners) ?? one(r.beneficiaries);
         return {
-          vehicleId: r.vehicle_id,
+          tourNo: r.tour_no,
           name: rel?.name ?? r.label ?? "Point de tournée",
           kind: r.kind,
           address: r.kind === "mission" ? (r.address ?? "") : (rel?.address ?? (r.kind === "stock" ? stockAddress : r.kind === "dechetterie" ? dumpAddress : "")),
@@ -75,16 +75,16 @@ export function useTourMap(
   }, [supabase, enabled, cityId, iso, refreshKey, stockAddress, dumpAddress]);
 
   const stops = enabled && data?.key === key ? data.stops : [];
-  const ids = Array.from(new Set(stops.map((s) => s.vehicleId)));
-  const built = ids.map((vehicleId) => {
+  const numbers = Array.from(new Set(stops.map((s) => s.tourNo)));
+  const built = numbers.map((tourNo) => {
     // le numéro est le rang dans la tournée, arrêts annulés compris : le même que dans le tableau et la liste
     const points = stops
-      .filter((s) => s.vehicleId === vehicleId)
+      .filter((s) => s.tourNo === tourNo)
       .flatMap((s, i) => (!s.cancelled && geo[s.address] ? [{ ...geo[s.address], name: s.name, num: i + 1, time: s.time, drop: s.kind === "dropoff" }] : []));
-    const pts: LatLng[] = vehicleId && depot && points.length ? [depot, ...points.map((p) => ({ lat: p.lat, lng: p.lng })), depot] : [];
-    return { vehicleId, points, pts, routeKey: pts.map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join("|") };
+    const pts: LatLng[] = tourNo && depot && points.length ? [depot, ...points.map((p) => ({ lat: p.lat, lng: p.lng })), depot] : [];
+    return { tourNo, points, pts, routeKey: pts.map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join("|") };
   });
-  const missing = built.filter((b) => b.vehicleId !== skip && b.pts.length >= 2 && b.pts.length <= 30 && !routes[b.routeKey]);
+  const missing = built.filter((b) => b.tourNo !== skip && b.pts.length >= 2 && b.pts.length <= 30 && !routes[b.routeKey]);
 
   useEffect(() => {
     for (const b of missing) {
@@ -104,5 +104,5 @@ export function useTourMap(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missing.map((b) => b.routeKey).join(";")]);
 
-  return built.map((b) => ({ vehicleId: b.vehicleId, points: b.points, path: routes[b.routeKey] ?? b.pts.map((p) => [p.lat, p.lng] as [number, number]) }));
+  return built.map((b) => ({ tourNo: b.tourNo, points: b.points, path: routes[b.routeKey] ?? b.pts.map((p) => [p.lat, p.lng] as [number, number]) }));
 }

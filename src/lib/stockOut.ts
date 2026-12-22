@@ -7,10 +7,10 @@ export type PlannedOut = { id: string; name: string; category: string; colis: nu
  * PAS un deuxième arrêt : on ajoute seulement la prise au stock et on complète le commentaire de la dépose existante. */
 export async function planStockOut(
   supabase: SupabaseClient,
-  o: { cityId: string; day: string; time: string | null; destId: string | null; destName: string; planned: PlannedOut[]; summaryText: string; vehicleId?: string | null },
+  o: { cityId: string; day: string; time: string | null; destId: string | null; destName: string; planned: PlannedOut[]; summaryText: string; tourNo?: number | null },
 ): Promise<{ error: { message: string } | null; merged: boolean }> {
-  // ville à plusieurs véhicules : la prise et la dépose vont sur la tournée du camion qui charge
-  const truck: { vehicle_id?: string } = o.vehicleId ? { vehicle_id: o.vehicleId } : {};
+  // ville à plusieurs véhicules : la prise et la dépose vont sur la tournée qui charge
+  const truck: { tour_no?: number } = o.tourNo ? { tour_no: o.tourNo } : {};
   const stockStop = {
     ...truck,
     city_id: o.cityId, kind: "stock", label: `Sortie de stock — ${o.destName}`, scheduled_date: o.day, scheduled_time: o.time, sort_order: 98, status: "todo",
@@ -20,17 +20,17 @@ export async function planStockOut(
   if (o.destId) {
     let sameDay = supabase
       .from("collectes")
-      .select("id,comment,sort_order" + (o.vehicleId ? ",vehicle_id" : ""))
+      .select("id,comment,sort_order" + (o.tourNo ? ",tour_no" : ""))
       .eq("city_id", o.cityId)
       .eq("scheduled_date", o.day)
       .eq("kind", "dropoff")
       .eq("beneficiary_id", o.destId)
       .eq("source", "planning")
       .neq("status", "annule");
-    if (o.vehicleId) sameDay = sameDay.or(`vehicle_id.is.null,vehicle_id.eq.${o.vehicleId}`); // jamais la dépose d'un autre camion
+    if (o.tourNo) sameDay = sameDay.or(`tour_no.is.null,tour_no.eq.${o.tourNo}`); // jamais la dépose d'une autre tournée
     const { data: existing } = await sameDay.order("sort_order");
-    const found = (existing ?? []) as unknown as { id: string; comment: string | null; vehicle_id?: string | null }[];
-    const dep = found.find((d) => d.vehicle_id === o.vehicleId) ?? found[0];
+    const found = (existing ?? []) as unknown as { id: string; comment: string | null; tour_no?: number | null }[];
+    const dep = found.find((d) => d.tour_no === o.tourNo) ?? found[0];
     if (dep) {
       const ins = await supabase.from("collectes").insert(stockStop);
       if (ins.error) return { error: ins.error, merged: false };

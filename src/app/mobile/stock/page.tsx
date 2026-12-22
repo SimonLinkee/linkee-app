@@ -1,7 +1,7 @@
 "use client";
 
 import { planStockOut } from "@/lib/stockOut";
-import { useTourVehicles } from "@/lib/useTourVehicles";
+import { useTourChoices } from "@/lib/useTourChoices";
 import { STOCK_CATEGORIES } from "@/lib/stats";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -27,7 +27,6 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 export default function MobileStock() {
   const supabase = useMemo(() => createClient(), []);
   const { cityId } = useCity();
-  const { vehicles, vehicleId, setVehicleId, vehicleName } = useTourVehicles(supabase, cityId);
   const [items, setItems] = useState<Item[]>([]);
   const [dests, setDests] = useState<Dest[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
@@ -45,6 +44,7 @@ export default function MobileStock() {
   // exit
   const [outDest, setOutDest] = useState("");
   const [outDate, setOutDate] = useState(todayIso());
+  const { multi, choices, tourNo, setTourNo, tourLabel } = useTourChoices(supabase, cityId, outDate);
   const [outTime, setOutTime] = useState("");
   const [lines, setLines] = useState<OutLine[]>([{ uid: uid(), productId: "", colis: "" }]);
 
@@ -117,13 +117,13 @@ export default function MobileStock() {
       const units = n * it.upc;
       planned.push({ id: it.id, name: it.name, category: it.category ?? "", colis: n, unites: units, kg: r2((units * it.grammage) / 1000) });
     }
-    if (vehicles.length > 0 && !vehicleId) return setMsg("Choisis le véhicule qui doit charger.");
+    if (multi && !tourNo) return setMsg("Choisis la tournée qui doit charger.");
     const dest = dests.find((d) => d.name === outDest);
     const summary = planned.map((p) => `${p.name} (${p.colis} colis)`).join(", ");
     // same as the PC version: two stops are planned (pick-up at the depot, drop-off at the beneficiary); the stock goes down when the logisticien confirms
-    const { error, merged } = await planStockOut(supabase, { cityId, day: outDate, time: outTime || null, destId: dest?.id ?? null, destName: outDest, planned, summaryText: summary, vehicleId: vehicleId || null });
+    const { error, merged } = await planStockOut(supabase, { cityId, day: outDate, time: outTime || null, destId: dest?.id ?? null, destName: outDest, planned, summaryText: summary, tourNo });
     if (error) return setMsg("Planification impossible : " + error.message);
-    setOk(`Sortie planifiée le ${new Date(outDate + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} pour ${outDest}${vehicleName ? `, à charger dans ${vehicleName}` : ""}${merged ? " (ajoutée à la dépose déjà prévue ce jour-là)" : ""}.`);
+    setOk(`Sortie planifiée le ${new Date(outDate + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} pour ${outDest}${tourLabel ? `, à charger : ${tourLabel}` : ""}${merged ? " (ajoutée à la dépose déjà prévue ce jour-là)" : ""}.`);
     setLines([{ uid: uid(), productId: "", colis: "" }]);
   }
 
@@ -223,12 +223,12 @@ export default function MobileStock() {
             );
           })}
           <button type="button" onClick={() => setLines([...lines, { uid: uid(), productId: "", colis: "" }])} className="h-[52px] rounded-2xl border-2 border-dashed border-[#b97600] text-[15px] font-bold text-[#b97600]">+ Ajouter un produit</button>
-          {vehicles.length > 0 && (
+          {multi && (
             <div>
-              <span className={label}>Véhicule qui charge</span>
-              <select className={field} value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
-                <option value="">Choisir le véhicule…</option>
-                {vehicles.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+              <span className={label}>Tournée qui charge</span>
+              <select className={field} value={tourNo ?? ""} onChange={(e) => setTourNo(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">Choisir la tournée…</option>
+                {choices.map((c) => <option key={c.number} value={c.number}>{c.label}</option>)}
               </select>
             </div>
           )}
