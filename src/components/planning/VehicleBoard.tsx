@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { slotsForDate, type Creneaux } from "@/lib/creneaux";
+import { driverFor } from "@/lib/tournees";
 
 // Planning à plusieurs véhicules (migration 120) : tous les points du jour d'un côté, une colonne par véhicule de l'autre.
 // On glisse un point sur une tournée, d'une tournée à l'autre, vers le haut ou le bas pour l'ordre, ou de nouveau dans « Points du jour ».
@@ -196,7 +197,7 @@ export default function VehicleBoard({
       await loadDrivers();
     }
   }
-  const driverOf = (v: BoardVehicle) => (v.id in dayDrivers ? dayDrivers[v.id] : v.assigned_to) ?? "";
+  const driverOf = (v: BoardVehicle) => driverFor(v, fleet, dayDrivers) ?? "";
 
   function dropOn(to: string | null, before: string | null) {
     const d = drag.current;

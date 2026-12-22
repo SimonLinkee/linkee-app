@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/client";
 import { compressImage, openPrivateFile, signedUrls, uploadPrivatePhoto, type TeamFile } from "@/lib/photos";
 import { clearAllOffline, kvDel, kvGet, kvSet, outboxAdd, outboxList } from "@/lib/offline/idb";
 import { flushOutbox, isNetworkError } from "@/lib/offline/sync";
+import { loadDriverTours, onlyMine } from "@/lib/tournees";
 import { geocode } from "@/lib/geocode";
 import { BAREME_SELECT, SUBCAT_SELECT, UNIT_LABEL, isBaremSub, itemValue, kgFromQuantity, mergeBareme, subMap, type Bareme, type SubCat } from "@/lib/stats";
 import NotificationBell from "@/components/NotificationBell";
@@ -41,6 +42,7 @@ type Snapshot = {
   checklist: ChecklistItem[];
   weekRows: WeekRow[];
   vehicle: { id: string; name: string; plate: string | null; rented: boolean } | null;
+  myTour?: string | null;
   dayState: "idle" | "running" | "closed";
   startedAt: string | null;
   endedAt: string | null;
@@ -829,6 +831,8 @@ export default function JourneePage() {
     );
   };
   const [vehicle, setVehicle] = useState<{ id: string; name: string; plate: string | null; rented: boolean } | null>(null);
+  // ville à plusieurs véhicules : nom du ou des véhicules attribués ce jour-là ("" = aucun) ; null = une seule tournée
+  const [myTour, setMyTour] = useState<string | null>(null);
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   const [depChecked, setDepChecked] = useState<Set<string>>(new Set());
   const [mapOpen, setMapOpen] = useState(false);
@@ -1016,6 +1020,7 @@ export default function JourneePage() {
     setChecklist(snap.checklist);
     setWeekRows(snap.weekRows);
     setVehicle(snap.vehicle);
+    setMyTour(snap.myTour ?? null);
     if (bar) setBaremes(bar);
     if (sub) setSubList(sub);
     if (ps) setPlannedStart(ps);
@@ -1052,11 +1057,23 @@ export default function JourneePage() {
       sunday.setDate(monday.getDate() + 13); // cette semaine + la suivante (onglet Semaine)
       supabase.from("category_baremes").select(BAREME_SELECT).then(({ data }) => setBaremes(((data ?? []) as unknown as Bareme[]).map((b) => ({ ...b, unit_price: Number(b.unit_price), unit_weight_kg: b.unit_weight_kg == null ? null : Number(b.unit_weight_kg) }))));
       supabase.from("partner_subcategories").select(SUBCAT_SELECT).limit(2000).then(({ data }) => setSubList(((data ?? []) as unknown as SubCat[]).map((x) => ({ ...x, unit_price: x.unit_price == null ? null : Number(x.unit_price), unit_weight_kg: x.unit_weight_kg == null ? null : Number(x.unit_weight_kg) }))));
-      const [prof, col, tpl, ovr, stock, veh, ses, wk] = await Promise.all([
-        supabase.from("profiles").select("city_id,full_name,email").eq("id", uid).maybeSingle(),
+      // d'abord savoir si la ville a plusieurs tournées et laquelle est la mienne : on n'affiche que celle-là
+      const prof = await supabase.from("profiles").select("city_id,full_name,email").eq("id", uid).maybeSingle();
+      const fromDay = [isoDate(monday), iso].sort()[0];
+      const toDay = [isoDate(sunday), iso].sort()[1];
+      const mine = prof.data?.city_id ? await loadDriverTours(supabase, prof.data.city_id, uid, fromDay, toDay) : null;
+      const scopeError = prof.error ?? mine?.error ?? null;
+      if (cancelled) return;
+      if (scopeError && isNetworkError(scopeError)) {
+        await loadFromSnapshot();
+        return;
+      }
+      const tours = mine?.tours ?? null;
+      const tourCol = tours?.multi ? ",vehicle_id" : "";
+      const [col, tpl, ovr, stock, veh, ses, wk] = await Promise.all([
         supabase
           .from("collectes")
-          .select("id,partner_id,kind,stock_direction,label,comment,status,motif,photos_count,photo_paths,planned_items,scheduled_time,duration_min,partners(name,category,address,fiche,photo_url),beneficiaries(name,category,address,fiche),collecte_items!collecte_id(denree,name,kg,source_collecte_id)")
+          .select("id,partner_id,kind,stock_direction,label,comment,status,motif,photos_count,photo_paths,planned_items,scheduled_time,duration_min,partners(name,category,address,fiche,photo_url),beneficiaries(name,category,address,fiche),collecte_items!collecte_id(denree,name,kg,source_collecte_id)" + tourCol)
           .eq("scheduled_date", iso)
           .eq("source", "planning")
           .order("sort_order"),
@@ -1068,7 +1085,7 @@ export default function JourneePage() {
         (async () => {
           const weekQuery = (cols: string) =>
             supabase.from("collectes").select(cols).eq("source", "planning").gte("scheduled_date", isoDate(monday)).lte("scheduled_date", isoDate(sunday)).order("scheduled_date").order("sort_order");
-          const base = "scheduled_date,scheduled_time,status,label,comment,partners(name,category),beneficiaries(name,category)";
+          const base = "scheduled_date,scheduled_time,status,label,comment,partners(name,category),beneficiaries(name,category)" + tourCol;
           const r = await weekQuery(base + ",team_note");
           return r.error ? weekQuery(base) : r; // sans la migration 073, pas de commentaire d'équipe
         })(),
@@ -1080,8 +1097,14 @@ export default function JourneePage() {
       }
       setCityId(prof.data?.city_id ?? null);
       setFirstName(((prof.data?.full_name || prof.data?.email?.split("@")[0] || "") as string).split(" ")[0]);
-      if (col.error) showToast("Chargement impossible : " + col.error.message);
-      const rows = (col.data ?? []) as unknown as DbStop[];
+      if (col.error ?? scopeError) showToast("Chargement impossible : " + (col.error ?? scopeError)!.message);
+      // si on ne sait pas quelle tournée est la mienne (erreur), on n'affiche rien plutôt que les arrêts de toute la ville
+      const allRows = tours ? ((col.data ?? []) as unknown as (DbStop & { vehicle_id?: string | null })[]) : [];
+      const rows = tours ? onlyMine(tours, allRows, () => iso, todayIso) : [];
+      const weekMine = tours ? onlyMine(tours, (wk.data ?? []) as unknown as (WeekRow & { vehicle_id?: string | null })[], (r) => r.scheduled_date, todayIso) : [];
+      const myVehicles = tours?.multi ? tours.vehiclesOn(iso) : [];
+      const tourName = tours?.multi ? myVehicles.map((v) => v.name).join(" + ") : null;
+      setMyTour(tourName);
       const presets = ((stock.data ?? []) as { id: string; city_id: string | null; name: string; category: string | null; colis: number; upc: number; grammage: number | string }[]).filter((s) => !prof.data?.city_id || s.city_id === prof.data.city_id).map((s) => ({ id: s.id, name: s.name, category: s.category ?? "", colis: s.colis, upc: s.upc, grammage: Number(s.grammage) }));
       // the depot (start of the tour, stock pick-up) is set per city
       let cityRow = prof.data?.city_id ? await supabase.from("cities").select("depot_address,stock_address").eq("id", prof.data.city_id).maybeSingle() : null;
@@ -1101,7 +1124,7 @@ export default function JourneePage() {
         }
       }
       const builtStops = rows
-        .map((r) => rowToStop(r, rows, stockAddr))
+        .map((r) => rowToStop(r, allRows, stockAddr))
         .map((s) => (s.kind === "stock" && !s.stockIn ? { ...s, presetItems: presets } : s))
         .map((s) => (declMap.has(s.id) ? { ...s, declared: declMap.get(s.id) } : s));
       setStops(await mergePending(builtStops)); // saisies faites hors ligne et pas encore envoyées : elles restent affichées
@@ -1111,9 +1134,17 @@ export default function JourneePage() {
         signedUrls(supabase, sitePhotoPaths).then((urls) => setSitePhotoUrls(Object.fromEntries(sitePhotoPaths.map((p, i) => [p, urls[i]]).filter(([, u]) => u))));
       }
       setChecklist((ovr.data?.items ?? tpl.data?.items ?? []) as ChecklistItem[]);
+      // onglet Camion : en ville à plusieurs véhicules, c'est celui qui m'est attribué ce jour-là (et aucun autre)
       const vd = veh.data as { id: string; name: string; plate: string | null; fiche: { rented?: boolean } | null } | null;
-      setVehicle(vd ? { id: vd.id, name: vd.name, plate: vd.plate, rented: !!vd.fiche?.rented } : null);
-      setWeekRows((wk.data ?? []) as unknown as WeekRow[]);
+      const myVehicle = tours?.multi
+        ? myVehicles[0]
+          ? { id: myVehicles[0].id, name: myVehicles[0].name, plate: myVehicles[0].plate, rented: myVehicles[0].rented }
+          : null
+        : tours && vd
+          ? { id: vd.id, name: vd.name, plate: vd.plate, rented: !!vd.fiche?.rented }
+          : null;
+      setVehicle(myVehicle);
+      setWeekRows(weekMine);
       const s = ses.data as { started_at: string | null; closed_at: string | null } | null;
       if (s?.closed_at) {
         setDayState("closed");
@@ -1126,7 +1157,7 @@ export default function JourneePage() {
       await mergePendingDay();
       // copie de la journée sur le téléphone : permet de la rouvrir sans réseau
       const snapDay: Snapshot["dayState"] = s?.closed_at ? "closed" : s?.started_at ? "running" : "idle";
-      void kvSet("journee:" + iso, {
+      if (tours) void kvSet("journee:" + iso, {
         savedAt: Date.now(),
         userId: uid,
         cityId: prof.data?.city_id ?? null,
@@ -1134,8 +1165,9 @@ export default function JourneePage() {
         depotAddr,
         stops: builtStops,
         checklist: (ovr.data?.items ?? tpl.data?.items ?? []) as ChecklistItem[],
-        weekRows: (wk.data ?? []) as unknown as WeekRow[],
-        vehicle: vd ? { id: vd.id, name: vd.name, plate: vd.plate, rented: !!vd.fiche?.rented } : null,
+        weekRows: weekMine,
+        vehicle: myVehicle,
+        myTour: tourName,
         dayState: snapDay,
         startedAt: s?.started_at ? hhmm(new Date(s.started_at)) : null,
         endedAt: s?.closed_at ? hhmm(new Date(s.closed_at)) : null,
@@ -1269,12 +1301,20 @@ export default function JourneePage() {
   }
   /* ---------- camion: this week's declarations (tour photos, checks, receipts) ---------- */
   useEffect(() => {
+    // le véhicule peut changer d'un jour à l'autre (plusieurs tournées) : on repart de zéro à chaque changement
+    setTruckDone(null);
+    setDoneChecks({});
+    setReceipts([]);
+    setTruckPaths(TRUCK_SLOTS.map(() => null));
+    setTruckPreviews(TRUCK_SLOTS.map(() => null));
     if (!vehicle) return;
+    let live = true; // changement de véhicule en cours de chargement : la réponse de l'ancien est ignorée
     (async () => {
       const monday = new Date(now);
       monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
       monday.setHours(0, 0, 0, 0);
       const { data } = await supabase.from("vehicle_events").select("id,kind,key,amount,photos,created_at").eq("vehicle_id", vehicle.id).gte("created_at", monday.toISOString()).order("created_at");
+      if (!live) return;
       const rows = (data ?? []) as { id: string; kind: string; key: string | null; amount: number | null; photos: string[]; created_at: string }[];
       const map: Record<string, string> = {};
       rows.filter((r) => r.kind === "check" && r.key).forEach((r) => (map[r.key!] = r.id));
@@ -1283,14 +1323,18 @@ export default function JourneePage() {
       if (tour) setTruckDone(`État des lieux validé le ${new Date(tour.created_at).toLocaleDateString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" })} — ${tour.photos.length} photos enregistrées.`);
       const rc = rows.filter((r) => r.kind === "receipt");
       const urls = await signedUrls(supabase, rc.map((r) => r.photos[0] ?? ""));
+      if (!live) return;
       setReceipts(rc.map((r, i) => ({ id: r.id, amount: r.amount != null ? String(r.amount) : "", preview: urls[i] ?? "" })));
     })();
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicle?.id]);
 
   function needVehicle() {
     if (!vehicle || !cityId) {
-      showToast("Aucun véhicule enregistré : l'admin doit d'abord en ajouter un dans Flotte.");
+      showToast(myTour === "" ? "Aucun véhicule ne t'est attribué ce jour-là : vois avec ton responsable." : "Aucun véhicule enregistré : l'admin doit d'abord en ajouter un dans Flotte.");
       return false;
     }
     return true;
@@ -1676,6 +1720,19 @@ export default function JourneePage() {
 
           {loading && <div className="py-6 text-center text-[13px] text-[var(--slate)]">Chargement de ta journée…</div>}
 
+          {!loading && myTour !== null && (
+            myTour ? (
+              <div className="mb-[14px] flex items-center gap-2.5 rounded-2xl border-[1.5px] border-[var(--border)] bg-[var(--card)] px-4 py-3 text-[13.5px] text-[var(--navy)]">
+                <Icon className="h-5 w-5 flex-none" sw={1.7}><path d="M2 16 V8.5 L5 5 H12 V16" /><path d="M12 9 H16 L19.5 12.5 V16" /><path d="M1 16 H21" /><circle cx="6.5" cy="16" r="2.2" /><circle cx="16.5" cy="16" r="2.2" /></Icon>
+                <span>Ta tournée : <strong>{myTour}</strong></span>
+              </div>
+            ) : (
+              <div className="mb-[14px] rounded-2xl border-[1.5px] border-[var(--warn)] bg-[var(--warn-bg)] px-4 py-3 text-[13px] font-semibold text-[var(--warn)]">
+                {isPast && stops.length > 0 ? "Journée d'avant la répartition par véhicule : tous les arrêts de la ville sont affichés." : "Aucune tournée ne t'est attribuée pour cette journée. Vois avec ton responsable."}
+              </div>
+            )
+          )}
+
           {!loading && dayState === "idle" && !isPast && !isFuture && allChecks.length > 0 && (
             <div className="mb-[14px] rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-[18px] shadow-[var(--shadow)]">
               <span className="mb-2 inline-block rounded-[40px] bg-[var(--good-bg)] px-2.5 py-1 text-[10.5px] font-bold tracking-[0.03em] text-[var(--good)] uppercase">À faire avant de commencer</span>
@@ -2011,7 +2068,7 @@ export default function JourneePage() {
           <p className="mb-3 text-[12.5px] leading-[1.5] text-[var(--slate)]">{vehicle?.rented ? "Véhicule loué : l'entretien est assuré par le loueur. Il reste le tour complet en photo, tous les lundis matin, comme un état des lieux de location, et les tickets de frais." : "Suivi de l'entretien du camion. Tour complet en photo tous les lundis, comme un état des lieux de location, plus un contrôle d'usage courant."}</p>
           <div className="mb-4 flex items-center gap-2.5 rounded-[14px] bg-[var(--navy-deep)] px-3.5 py-[11px] text-[12.5px] text-[var(--panel-fg)]">
             <Icon className="h-5 w-5 flex-none" sw={1.7}><path d="M2 16 V8.5 L5 5 H12 V16" /><path d="M12 9 H16 L19.5 12.5 V16" /><path d="M1 16 H21" /><circle cx="6.5" cy="16" r="2.2" /><circle cx="16.5" cy="16" r="2.2" /></Icon>
-            <span>{vehicle ? <><strong>{vehicle.name}</strong>{vehicle.plate ? ` — ${vehicle.plate}` : ""} · véhicule de la flotte</> : "Aucun véhicule enregistré pour l'instant (ajoutez-en un dans Flotte)."}</span>
+            <span>{vehicle ? <><strong>{vehicle.name}</strong>{vehicle.plate ? ` — ${vehicle.plate}` : ""} · véhicule de la flotte</> : myTour === "" ? "Aucun véhicule ne t'est attribué pour cette journée." : "Aucun véhicule enregistré pour l'instant (ajoutez-en un dans Flotte)."}</span>
           </div>
 
           <div className="mb-3.5 rounded-[18px] border border-[var(--border)] bg-[var(--card)] p-[18px] shadow-[var(--shadow)]">
