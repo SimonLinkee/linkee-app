@@ -14,16 +14,17 @@ type Point = Partner & { open: string; close: string };
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** La tournée du véhicule de prédilection : immatriculation reconnue, sinon vélo cargo. */
+/** La tournée du véhicule de prédilection (même règle que la migration 129) : immatriculation, puis nom, sinon vélo cargo. */
 function preferredTour(tours: PlanTour[], pref: string | null) {
   if (!pref) return undefined;
   const p = norm(pref);
-  return tours.find((t) => {
-    const v = t.vehicle;
-    if (!v) return false;
-    const plate = norm(v.plate ?? "");
-    return (plate.length >= 5 && p.includes(plate)) || (/v[ée]lo/i.test(pref) && /v[ée]lo/i.test(v.name + " " + v.icon.replace("🚲", "vélo")));
-  });
+  const named = (text: string | null | undefined) => norm(text ?? "").length >= 5 && p.includes(norm(text ?? ""));
+  const bike = /v[ée]lo/i.test(pref);
+  return (
+    tours.find((t) => named(t.vehicle?.plate)) ??
+    tours.find((t) => named(t.vehicle?.name)) ??
+    tours.find((t) => bike && !!t.vehicle && (/v[ée]lo/i.test(t.vehicle.name) || t.vehicle.icon.includes("🚲")))
+  );
 }
 
 export default function PonctuelsDuJour({

@@ -47,7 +47,7 @@ create policy ecartes_delete on public.planning_ecartes for delete to authentica
 grant select, insert, delete on public.planning_ecartes to authenticated;
 
 -- Un arrêt généré rejoint la tournée dont le véhicule correspond à la préférence du partenaire
--- (par immatriculation, sinon « vélo cargo »). Sans correspondance, il reste hors tournée.
+-- (par immatriculation, puis par nom, sinon « vélo cargo »). Sans correspondance, il reste hors tournée.
 create or replace function public.trg_tour_prefere() returns trigger
   language plpgsql security definer set search_path = public as $$
 declare v_pref text; v_norm text;
@@ -56,13 +56,21 @@ begin
   select nullif(trim(fiche ->> 'vehiculePrefere'), '') into v_pref from public.partners where id = new.partner_id;
   if v_pref is null then return new; end if;
   v_norm := regexp_replace(lower(v_pref), '[^a-z0-9]', '', 'g');
-  select t.number into new.tour_no
-    from public.day_tour_list(new.city_id, new.scheduled_date) t
-    join public.vehicles v on v.id = t.vehicle_id
-   where (length(regexp_replace(coalesce(v.plate, ''), '[^a-zA-Z0-9]', '', 'g')) >= 5
-          and position(regexp_replace(lower(v.plate), '[^a-z0-9]', '', 'g') in v_norm) > 0)
-      or (v_pref ~* 'v[ée]lo' and (v.fiche ->> 'type' = 'Vélo cargo' or v.name ~* 'v[ée]lo'))
-   order by t.number
+  -- le véhicule désigné (immatriculation, puis nom) passe avant le simple « vélo cargo »
+  select x.number into new.tour_no from (
+    select t.number,
+           case
+             when length(regexp_replace(lower(coalesce(v.plate, '')), '[^a-z0-9]', '', 'g')) >= 5
+                  and position(regexp_replace(lower(coalesce(v.plate, '')), '[^a-z0-9]', '', 'g') in v_norm) > 0 then 1
+             when length(regexp_replace(lower(v.name), '[^a-z0-9]', '', 'g')) >= 5
+                  and position(regexp_replace(lower(v.name), '[^a-z0-9]', '', 'g') in v_norm) > 0 then 2
+             when v_pref ~* 'v[ée]lo' and (v.fiche ->> 'type' = 'Vélo cargo' or v.name ~* 'v[ée]lo') then 3
+           end as rang
+      from public.day_tour_list(new.city_id, new.scheduled_date) t
+      join public.vehicles v on v.id = t.vehicle_id
+  ) x
+   where x.rang is not null
+   order by x.rang, x.number
    limit 1;
   return new;
 end $$;
