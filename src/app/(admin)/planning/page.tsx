@@ -13,6 +13,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { MapPath, MapPoint } from "@/components/RouteMap";
 import { useTourMap } from "@/components/planning/useTourMap";
+import PonctuelsDuJour from "@/components/planning/PonctuelsDuJour";
 import { NO_TOUR_COLOR, tourColor } from "@/lib/tourStyle";
 import { formatCreneaux, slotsForDate, type Creneaux } from "@/lib/creneaux";
 import { canPlan } from "@/lib/roles";
@@ -1325,6 +1326,25 @@ export default function PlanningPage() {
               onChanged={(numbers) => {
                 if (numbers.includes(tourNo)) {
                   // la tournée affichée a changé : on annule l'enregistrement différé de l'ancien ordre, puis on la recharge
+                  if (persistTimer.current) window.clearTimeout(persistTimer.current);
+                  dirty.current = false;
+                  void loadDay();
+                }
+                void loadWeek();
+              }}
+            />
+          )}
+          {view === "jour" && cityId && (
+            <PonctuelsDuJour
+              supabase={supabase}
+              cityId={cityId}
+              iso={iso}
+              canEdit={!ro}
+              tours={multi ? tours : []}
+              refreshKey={boardKey}
+              onPlaced={(n) => {
+                if (n === null || n === tourNo) {
+                  // la liste affichée a changé : on annule l'enregistrement différé de l'ancien ordre, puis on la recharge
                   if (persistTimer.current) window.clearTimeout(persistTimer.current);
                   dirty.current = false;
                   void loadDay();

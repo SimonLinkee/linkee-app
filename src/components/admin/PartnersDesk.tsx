@@ -79,6 +79,7 @@ type PartnerEntity = {
   passage?: Passage;
   logoUrl?: string | null;
   dureeCollecte?: number;
+  vehiculePrefere?: string; // véhicule habituel : tournée des arrêts systématiques (migration 129)
   benevoleOnly?: boolean;
   activityStatus?: string;
   rythme?: Rythme;
@@ -271,7 +272,7 @@ function DenreeChips({ denrees, onToggle }: { denrees: DenreeFlags; onToggle: (d
 
 /** Créneaux de collecte structurés (jour + début + fin), plusieurs par jour possibles — remplace le champ
  * "Créneau de collecte" en texte libre pour que le planning puisse s'en servir. */
-function SlotsEditor({ value, onChange }: { value: Creneaux; onChange: (v: Creneaux) => void }) {
+function SlotsEditor({ value, onChange, withPassage = false }: { value: Creneaux; onChange: (v: Creneaux) => void; withPassage?: boolean }) {
   function addSlot(day: string) {
     const cur = value[day] ?? [];
     onChange({ ...value, [day]: [...cur, { open: "09:00", close: "10:00" }] });
@@ -314,6 +315,12 @@ function SlotsEditor({ value, onChange }: { value: Creneaux; onChange: (v: Crene
                       <option value="even">Une semaine sur deux — semaines paires</option>
                       <option value="odd">Une semaine sur deux — semaines impaires</option>
                     </select>
+                    {withPassage && (
+                      <select aria-label="Type de passage" className={`${inputCls} !w-auto !px-2 !py-1.5 !text-xs`} value={s.passage ?? ""} onChange={(e) => updateSlot(d.k, i, { passage: e.target.value === "aleatoire" ? "aleatoire" : undefined })}>
+                        <option value="">Systématique</option>
+                        <option value="aleatoire">Ponctuel (à confirmer)</option>
+                      </select>
+                    )}
                     <button type="button" onClick={() => removeSlot(d.k, i)} title="Supprimer ce créneau" className="ml-1 flex h-6 w-6 flex-none items-center justify-center rounded-full border-[1.5px] border-[var(--border)] text-[var(--slate)] hover:border-[var(--critical)] hover:bg-[var(--critical-bg)] hover:text-[var(--critical)]">
                       ×
                     </button>
@@ -1183,9 +1190,12 @@ export default function PartnersDesk({ kind }: { kind: "partner" | "beneficiaire
               </p>
               {formatCreneaux(current.creneaux) && <p className="mb-3 text-[12px] font-semibold text-[var(--navy)]">{formatCreneaux(current.creneaux)}</p>}
               <SlotsEditor
+                withPassage
                 value={current.creneaux ?? {}}
                 onChange={(v) => updateEntity((entity) => (entity.kind === "partner" ? { ...entity, creneaux: v } : entity))}
               />
+              <label className={`${labelCls} mt-3 block`} htmlFor="veh-pref">Véhicule de prédilection (facultatif)</label>
+              <input id="veh-pref" className={inputCls} value={current.vehiculePrefere ?? ""} placeholder="Ex. : Jumper FT-149-BH, Vélo cargo" onChange={(e) => updateEntity((entity) => (entity.kind === "partner" ? { ...entity, vehiculePrefere: e.target.value } : entity))} />
             </AccordionSection>
           )}
 

@@ -117,7 +117,9 @@ export default function TourBoard({
   const possibles = useMemo(
     () =>
       places.filter((p) => {
-        if (slotsForDate(p.creneaux, iso).length === 0) return false;
+        const today = slotsForDate(p.creneaux, iso);
+        if (today.length === 0) return false;
+        if (p.kind === "partner" && today.every((s) => s.passage === "aleatoire")) return false; // « Ponctuels à appeler »
         if (p.kind === "partner") return !rows.some((r) => r.partnerId === p.partnerId && r.kind !== "dropoff");
         if (p.beneficiaryId) return !rows.some((r) => r.kind === "dropoff" && r.beneficiaryId === p.beneficiaryId);
         return !rows.some((r) => r.kind === "dropoff" && r.partnerId === p.partnerId);
