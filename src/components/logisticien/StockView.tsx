@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { useTourVehicles } from "@/lib/useTourVehicles";
 import { STOCK_CATEGORIES } from "@/lib/stats";
 import { CONTAINERS, DEFAULT_CONTAINER, containerName, isWeightMode } from "@/lib/stockContainers";
 
@@ -49,6 +50,7 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
   const [outDate, setOutDate] = useState(() => isoOf(new Date()));
   const [outTime, setOutTime] = useState("");
   const [lines, setLines] = useState<OutLine[]>([{ uid: uid(), productId: "", units: "" }]);
+  const { vehicles, vehicleId, setVehicleId, vehicleName } = useTourVehicles(supabase, cityId);
   // compléter une référence
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Form>({ gram: "", upc: "", colis: "", kind: "dlc", date: "", container: DEFAULT_CONTAINER });
@@ -198,6 +200,7 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
       if (colis > it.colis) return setMsg(`Il ne reste que ${it.colis * it.upc} unités (${it.colis} colis) pour ${it.name}.`);
       needs.set(id, { colis, units: colis * it.upc });
     }
+    if (vehicles.length > 0 && !vehicleId) return setMsg("Choisis le véhicule qui doit charger.");
     const dest = dests.find((d) => d.name === outDest);
     setBusy(true);
     const { error } = await supabase.rpc("plan_stock_out", {
@@ -207,11 +210,12 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
       p_dest_id: dest?.id ?? null,
       p_dest_name: outDest,
       p_planned: Array.from(needs.entries()).map(([id, n]) => ({ id, colis: n.colis })),
+      ...(vehicleId ? { p_vehicle: vehicleId } : {}), // migration 121
     });
     setBusy(false);
-    if (error) return setMsg("Planification impossible : " + error.message);
+    if (error) return setMsg("Planification impossible : " + error.message + (error.code === "PGRST202" ? " (la migration 121 est-elle passée ?)" : ""));
     const long = new Date(outDate + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
-    setOk(`Sortie planifiée le ${long} pour ${outDest}. Elle apparaît dans l'onglet Jour de ce jour-là ; le stock baissera quand tu confirmeras la prise.`);
+    setOk(`Sortie planifiée le ${long} pour ${outDest}. ${vehicleName ? `Elle est sur la tournée « ${vehicleName} »` : "Elle apparaît dans l'onglet Jour de ce jour-là"} ; le stock baissera quand la prise sera confirmée.`);
     setLines([{ uid: uid(), productId: "", units: "" }]);
     onPlanned();
   }
@@ -358,6 +362,15 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
             );
           })}
           <button type="button" onClick={() => setLines([...lines, { uid: uid(), productId: "", units: "" }])} className="h-[52px] rounded-2xl border-2 border-dashed border-[#b97600] text-[15px] font-bold text-[#b97600]">+ Ajouter un produit</button>
+          {vehicles.length > 0 && (
+            <div>
+              <span className={label}>Véhicule qui charge</span>
+              <select className={field} value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
+                <option value="">Choisir le véhicule…</option>
+                {vehicles.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+              </select>
+            </div>
+          )}
           <button type="button" disabled={busy} onClick={saveOut} className="h-[58px] rounded-2xl bg-[#b97600] font-display text-[19px] font-bold text-white disabled:opacity-50">{busy ? "Planification…" : "Planifier la sortie"}</button>
           <p className="text-center text-[12px] text-[var(--slate)]">Indique des unités : les colis à sortir sont calculés (colis entiers). Deux arrêts sont créés le jour choisi : la prise au dépôt, puis la dépose chez le destinataire. Le stock baisse quand tu confirmes la prise.</p>
         </div>

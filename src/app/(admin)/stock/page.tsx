@@ -1,6 +1,7 @@
 "use client";
 
 import { planStockOut } from "@/lib/stockOut";
+import { useTourVehicles } from "@/lib/useTourVehicles";
 import { STOCK_CATEGORIES } from "@/lib/stats";
 import { CONTAINERS, DEFAULT_CONTAINER, containerName, isWeightMode } from "@/lib/stockContainers";
 import { useEffect, useMemo, useState } from "react";
@@ -90,6 +91,7 @@ export default function StockPage() {
   const [outDate, setOutDate] = useState(todayIso());
   const [outTime, setOutTime] = useState("15:30");
   const [outError, setOutError] = useState("");
+  const { vehicles, vehicleId, setVehicleId, vehicleName } = useTourVehicles(supabase, cityId);
   const [outConfirm, setOutConfirm] = useState<{ name: string; sub: string; items: MoveItem[] } | null>(null);
   let outLineSeq = outLines.length;
 
@@ -238,6 +240,8 @@ export default function StockPage() {
 
     if (!cityId) return setOutError("Aucune ville n'est associée à ton compte.");
 
+    if (vehicles.length > 0 && !vehicleId) return setOutError("Choisis le véhicule qui doit charger.");
+
     // The outflow is PLANNED: two stops land in the Planning of the chosen day (pick-up at the depot, drop-off at the
     // beneficiary). The stock is decreased when the logisticien confirms he took the boxes (take_stock, migration 006).
     const day = outDate || todayIso();
@@ -254,13 +258,13 @@ export default function StockPage() {
     const dest = destinations.find((d) => d.name === outDestination);
     const dateLabel = new Date(day + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "long" });
 
-    planStockOut(supabase, { cityId, day, time, destId: dest?.id ?? null, destName: outDestination, planned, summaryText })
+    planStockOut(supabase, { cityId, day, time, destId: dest?.id ?? null, destName: outDestination, planned, summaryText, vehicleId: vehicleId || null })
       .then(async ({ error, merged }) => {
         if (error) return setOutError("Planification impossible : " + error.message + " (la migration 009 est-elle passée ?)");
         setOutDay(day);
         setOutConfirm({
           name: `Sortie planifiée — ${outDestination}`,
-          sub: `${dateLabel}${time ? ` vers ${time}` : ""}${merged ? " · ajoutée à la dépose déjà prévue ce jour-là" : ""} · ${planned.length} produit(s) · ${fmtNum(totalUnits)} unités · ${fmtNum(totalKg)} kg`,
+          sub: `${dateLabel}${time ? ` vers ${time}` : ""}${vehicleName ? ` · à charger : ${vehicleName}` : ""}${merged ? " · ajoutée à la dépose déjà prévue ce jour-là" : ""} · ${planned.length} produit(s) · ${fmtNum(totalUnits)} unités · ${fmtNum(totalKg)} kg`,
           items: planned.map((p) => ({ produit: p.name, colis: p.colis, unites: p.unites, kg: p.kg })),
         });
         setOutLines([{ uid: "ol" + Date.now(), productId: stock[0]?.id ?? null, colisCount: 1 }]);
@@ -485,6 +489,17 @@ export default function StockPage() {
               <input type="time" value={outTime} onChange={(e) => setOutTime(e.target.value)} className={inputCls} />
             </div>
           </div>
+          {vehicles.length > 0 && (
+            <div className="mb-3.5">
+              <label className={labelCls}>Véhicule qui charge</label>
+              <select value={vehicleId} onChange={(e) => setVehicleId(e.target.value)} className={inputCls}>
+                <option value="">Choisir le véhicule…</option>
+                {vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>{v.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
           {outError && <p className="mb-2 text-xs text-[var(--critical)]">{outError}</p>}
           <button type="button" onClick={validateOut} className="rounded-[40px] bg-[var(--critical)] px-5 py-2.5 font-display text-sm font-bold text-white">
             Planifier la sortie du stock

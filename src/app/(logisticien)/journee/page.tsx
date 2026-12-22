@@ -765,6 +765,11 @@ export default function JourneePage() {
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [syncing, setSyncing] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  // la tournée change pendant que l'écran est ouvert : on le voit aux notifications, et on recharge sans couper une saisie
+  const [stale, setStale] = useState(false);
+  const lastNotif = useRef<string | null | undefined>(undefined);
+  const loadedIso = useRef<string | null>(null);
+  const openRef = useRef<number | null>(null);
   const [cityId, setCityId] = useState<string | null>(null);
   const [firstName, setFirstName] = useState("");
   const myPhoto = useMyPhoto();
@@ -1038,12 +1043,16 @@ export default function JourneePage() {
 
   useEffect(() => {
     let cancelled = false; // un changement de jour rapide : la réponse du jour précédent est ignorée
+    const silent = loadedIso.current === iso; // même journée rechargée : l'écran reste en place
     (async () => {
-      setLoading(true);
-      setDayState("idle");
-      setStartedAt(null);
-      setEndedAt(null);
-      setOpenIdx(null);
+      if (!silent) {
+        loadedIso.current = null;
+        setLoading(true);
+        setDayState("idle");
+        setStartedAt(null);
+        setEndedAt(null);
+        setOpenIdx(null);
+      }
       const uid = await currentUserId();
       if (!uid) return;
       setUserId(uid);
@@ -1091,6 +1100,9 @@ export default function JourneePage() {
         })(),
       ]);
       if (cancelled) return;
+      // un arrêt a été ouvert pendant le rechargement : on ne remplace rien sous les doigts, on réessaiera à sa fermeture
+      if (silent && openRef.current !== null) return setStale(true);
+      if (silent && (col.error || scopeError)) return;
       if (col.error && isNetworkError(col.error)) {
         await loadFromSnapshot();
         return;
@@ -1153,8 +1165,13 @@ export default function JourneePage() {
       } else if (s?.started_at) {
         setDayState("running");
         setStartedAt(hhmm(new Date(s.started_at)));
+      } else {
+        setDayState("idle");
+        setStartedAt(null);
+        setEndedAt(null);
       }
       await mergePendingDay();
+      loadedIso.current = iso;
       // copie de la journée sur le téléphone : permet de la rouvrir sans réseau
       const snapDay: Snapshot["dayState"] = s?.closed_at ? "closed" : s?.started_at ? "running" : "idle";
       if (tours) void kvSet("journee:" + iso, {
@@ -1180,6 +1197,36 @@ export default function JourneePage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase, iso, reloadTick]);
+
+  useEffect(() => {
+    openRef.current = openIdx;
+  }, [openIdx]);
+  useEffect(() => {
+    if (!userId) return;
+    let live = true;
+    async function check() {
+      if (!navigator.onLine || document.visibilityState !== "visible") return;
+      const { data, error } = await supabase.from("notifications").select("created_at").eq("user_id", userId!).in("type", ["planning", "cancel", "request"]).order("created_at", { ascending: false }).limit(1);
+      if (!live || error) return;
+      const latest = (data?.[0]?.created_at as string | undefined) ?? null;
+      if (lastNotif.current !== undefined && latest !== lastNotif.current && latest !== null) setStale(true);
+      lastNotif.current = latest;
+    }
+    void check();
+    const t = window.setInterval(() => void check(), 20000);
+    const onVisible = () => void check();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [supabase, userId]);
+  useEffect(() => {
+    if (!stale || openIdx !== null || !online) return;
+    setStale(false);
+    setReloadTick((t) => t + 1);
+  }, [stale, openIdx, online]);
 
   // barèmes, sous-catégories et heure de départ prévue : gardés aussi pour le mode hors ligne
   useEffect(() => {

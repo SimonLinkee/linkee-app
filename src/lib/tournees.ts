@@ -1,5 +1,5 @@
 // Planning à plusieurs véhicules (migration 120) : qui conduit quel véhicule, et quels arrêts voit un conducteur.
-// La même règle existe côté base (fonction driver_vehicle de la migration 120) : les garder identiques.
+// La même règle existe côté base (fonction tour_drivers de la migration 121) : les garder identiques.
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type TourVehicle = { id: string; name: string; plate: string | null; assigned_to: string | null; rented: boolean };
@@ -27,6 +27,20 @@ export type DriverTours = {
 
 const SINGLE: DriverTours = { multi: false, vehiclesOn: () => [] };
 
+const toFleet = (data: unknown): TourVehicle[] =>
+  ((data ?? []) as { id: string; name: string; plate: string | null; assigned_to: string | null; fiche: { statut?: string; rented?: boolean } | null }[])
+    .filter((v) => inService(v.fiche?.statut))
+    .map((v) => ({ id: v.id, name: v.name, plate: v.plate, assigned_to: v.assigned_to, rented: !!v.fiche?.rented }));
+const fleetQuery = (supabase: SupabaseClient, cityId: string) => supabase.from("vehicles").select("id,name,plate,assigned_to,fiche").eq("city_id", cityId).order("created_at");
+
+/** Les véhicules entre lesquels choisir (pour une sortie de stock) : vide si la ville n'a qu'une tournée. */
+export async function loadTourVehicles(supabase: SupabaseClient, cityId: string): Promise<TourVehicle[]> {
+  const fleet = toFleet((await fleetQuery(supabase, cityId)).data);
+  if (fleet.length < 2) return [];
+  const probe = await supabase.from("vehicle_day_drivers").select("vehicle_id").limit(1); // migration 120 passée ?
+  return probe.error ? [] : fleet;
+}
+
 /** Charge les attributions d'un conducteur entre deux dates. En cas d'erreur, ne rien afficher plutôt que toute la ville. */
 export async function loadDriverTours(
   supabase: SupabaseClient,
@@ -35,11 +49,9 @@ export async function loadDriverTours(
   from: string,
   to: string,
 ): Promise<{ tours: DriverTours; error: null } | { tours: null; error: { message: string } }> {
-  const vq = await supabase.from("vehicles").select("id,name,plate,assigned_to,fiche").eq("city_id", cityId).order("created_at");
+  const vq = await fleetQuery(supabase, cityId);
   if (vq.error) return { tours: null, error: vq.error };
-  const fleet: TourVehicle[] = ((vq.data ?? []) as { id: string; name: string; plate: string | null; assigned_to: string | null; fiche: { statut?: string; rented?: boolean } | null }[])
-    .filter((v) => inService(v.fiche?.statut))
-    .map((v) => ({ id: v.id, name: v.name, plate: v.plate, assigned_to: v.assigned_to, rented: !!v.fiche?.rented }));
+  const fleet = toFleet(vq.data);
   if (fleet.length < 2) return { tours: SINGLE, error: null };
   const dq = await supabase.from("vehicle_day_drivers").select("vehicle_id,day,driver_id").gte("day", from).lte("day", to);
   if (dq.error) {
