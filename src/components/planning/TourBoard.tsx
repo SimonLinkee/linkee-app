@@ -6,9 +6,10 @@ import { slotsForDate, type Creneaux } from "@/lib/creneaux";
 import type { TourVehicle } from "@/lib/tournees";
 import type { PlanTour } from "@/components/planning/useDayTours";
 
-// Planning à plusieurs véhicules (migration 123) : tous les points du jour d'un côté, une colonne par tournée numérotée de l'autre.
-// On glisse un point sur une tournée, d'une tournée à l'autre, vers le haut ou le bas pour l'ordre, ou de nouveau dans « Points du jour ».
-// Le véhicule et le conducteur de chaque tournée se choisissent en tête de colonne (échange automatique s'ils sont déjà pris).
+// Planning à plusieurs véhicules (migration 123) : les points du jour en haut, puis une bande de couleur par tournée numérotée,
+// avec ses arrêts côte à côte (l'ordre se lit de gauche à droite, puis de haut en bas).
+// On glisse un point sur une tournée, d'une tournée à l'autre, sur un autre point pour le placer avant, ou de nouveau dans « Points du jour ».
+// Le véhicule et le conducteur de chaque tournée se choisissent sur sa bande (échange automatique s'ils sont déjà pris).
 // Cette zone ne calcule ni horaires ni itinéraire : le détail d'une tournée (horaires, carte, statuts) reste dans le Planning, en dessous.
 
 export type BoardPlace = { key: string; kind: "partner" | "dropoff"; name: string; cat: string; partnerId: string | null; beneficiaryId: string | null; creneaux?: Creneaux; duration?: number };
@@ -32,6 +33,7 @@ const KIND_CLS: Record<string, string> = {
   mission: "bg-[#c2410c1a] text-[#c2410c]",
 };
 const bySort = (a: Row, b: Row) => a.sort - b.sort;
+const STOP_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))] gap-2";
 const slotText = (c: Creneaux | null | undefined, iso: string) => slotsForDate(c ?? undefined, iso).map((s) => `${s.open}–${s.close}`).join(", ");
 
 export default function TourBoard({
@@ -236,7 +238,8 @@ export default function TourBoard({
         e.stopPropagation();
         dropOn(tourNo, tourNo ? r.id : null);
       }}
-      className={`flex items-start gap-2 rounded-xl border-[1.5px] bg-[var(--card)] px-2.5 py-2 ${canEdit ? "cursor-grab" : ""} ${over === "c:" + r.id ? "-translate-y-0.5 border-[var(--turquoise)]" : "border-[var(--border)]"} ${r.status === "annule" ? "opacity-55" : ""}`}
+      className={`flex min-w-0 items-start gap-2 rounded-xl border-[1.5px] bg-[var(--card)] px-2.5 py-2 ${canEdit ? "cursor-grab" : ""} ${over === "c:" + r.id ? "border-[var(--turquoise)] shadow-[-5px_0_0_var(--turquoise)]" : "border-[var(--border)]"} ${r.status === "annule" ? "opacity-55" : ""}`}
+      style={color && over !== "c:" + r.id ? { borderLeft: `4px solid ${color}` } : undefined}
     >
       {n !== null && <span className="mt-0.5 flex h-[20px] w-[20px] flex-none items-center justify-center rounded-full font-display text-[11px] font-extrabold text-white" style={{ background: color }}>{n}</span>}
       <span className="min-w-0 flex-1">
@@ -266,55 +269,62 @@ export default function TourBoard({
         {!waiting && unassigned === 0 && noDriver === 0 && noVehicle === 0 && !err && <span className="rounded-[40px] bg-[var(--good-bg)] px-2.5 py-0.5 text-[11.5px] font-bold text-[var(--good)]">Tout est affecté</span>}
       </div>
       <p className="mb-3 text-[11.5px] text-[var(--slate)] italic">
-        {canEdit ? "Glisse un point sur une tournée, d'une tournée à l'autre, ou vers le haut / le bas pour changer l'ordre. Choisis le véhicule et le conducteur de chaque tournée : s'ils sont déjà pris par une autre, les deux s'échangent." : "Lecture seule : seuls les administrateurs de la ville modifient les tournées."}
+        {canEdit ? "Glisse un point sur une tournée, d'une tournée à l'autre, ou sur un autre point pour le placer avant (l'ordre se lit de gauche à droite). Choisis le véhicule et le conducteur de chaque tournée : s'ils sont déjà pris par une autre, les deux s'échangent." : "Lecture seule : seuls les administrateurs de la ville modifient les tournées."}
       </p>
       {err && <div className="mb-3 rounded-xl bg-[var(--critical-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--critical)]">Chargement impossible : {err}</div>}
       {msg && <div className="mb-3 rounded-xl bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--warn)]">{msg}</div>}
       {waiting && !err && <div className="py-4 text-center text-[13px] text-[var(--slate)]">Chargement…</div>}
       {!err && !waiting && (
-        <div className="grid gap-3 overflow-x-auto pb-1" style={{ gridTemplateColumns: `repeat(${tours.length + 1}, minmax(230px, 1fr))` }}>
-          {/* points du jour */}
+        <div className="flex flex-col gap-3">
+          {/* points du jour : ce qui reste à placer */}
           <div
             onDragOver={(e) => allow(e, "pool")}
             onDrop={(e) => {
               e.preventDefault();
               dropOn(null, null);
             }}
-            className={`flex min-w-0 flex-col gap-2 rounded-2xl border-[1.5px] border-dashed p-2.5 ${over === "pool" ? "border-[var(--turquoise)] bg-[var(--input-bg)]" : "border-[var(--border)] bg-[var(--input-bg)]"}`}
+            className={`rounded-2xl border-[1.5px] border-dashed bg-[var(--input-bg)] p-2.5 ${over === "pool" ? "border-[var(--turquoise)]" : "border-[var(--border)]"}`}
           >
-            <div className="font-display text-[14px] font-extrabold text-[var(--navy)]">Points du jour</div>
-            <div className="text-[10.5px] font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Créés, hors tournée ({pool.length})</div>
-            {pool.length === 0 && <div className="rounded-xl border border-dashed border-[var(--border)] px-2.5 py-3 text-center text-[12px] text-[var(--slate)]">Tout est affecté à une tournée.</div>}
-            {pool.map((r) => card(r, null, null))}
-            <div className="mt-1 text-[10.5px] font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Possibles ce jour-là ({possibles.length})</div>
-            {possibles.length === 0 && <div className="rounded-xl border border-dashed border-[var(--border)] px-2.5 py-3 text-center text-[12px] text-[var(--slate)]">Aucun autre partenaire avec un créneau ce jour-là.</div>}
-            {possibles.map((p) => (
-              <div
-                key={p.key}
-                draggable={canEdit}
-                onDragStart={() => (drag.current = { type: "place", key: p.key })}
-                onDragEnd={() => setOver(null)}
-                className={`flex items-start gap-2 rounded-xl border-[1.5px] border-dashed border-[var(--border)] bg-[var(--card)] px-2.5 py-2 ${canEdit ? "cursor-grab" : ""}`}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] leading-tight font-bold text-[var(--navy)]">{p.name}</span>
-                  <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                    <span className={`rounded-[40px] px-1.5 py-px text-[10px] font-bold ${KIND_CLS[p.kind]}`}>{KIND_LABEL[p.kind]}</span>
-                    <span className="text-[10.5px] text-[var(--slate)]">{slotText(p.creneaux, iso)}</span>
-                  </span>
-                </span>
-              </div>
-            ))}
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <span className="font-display text-[14px] font-extrabold text-[var(--navy)]">Points du jour</span>
+              <span className="text-[10.5px] font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Créés, hors tournée ({pool.length})</span>
+              {pool.length === 0 && <span className="text-[12px] text-[var(--slate)]">Tout est affecté à une tournée.</span>}
+              {possibles.length === 0 && <span className="text-[12px] text-[var(--slate)]">Aucun autre partenaire avec un créneau ce jour-là.</span>}
+            </div>
+            {pool.length > 0 && <div className={`mt-2 ${STOP_GRID}`}>{pool.map((r) => card(r, null, null))}</div>}
+            {possibles.length > 0 && (
+              <>
+                <div className="mt-2 mb-1.5 text-[10.5px] font-bold tracking-[0.04em] text-[var(--slate)] uppercase">Possibles ce jour-là ({possibles.length})</div>
+                <div className={STOP_GRID}>
+                  {possibles.map((p) => (
+                    <div
+                      key={p.key}
+                      draggable={canEdit}
+                      onDragStart={() => (drag.current = { type: "place", key: p.key })}
+                      onDragEnd={() => setOver(null)}
+                      className={`min-w-0 rounded-xl border-[1.5px] border-dashed border-[var(--border)] bg-[var(--card)] px-2.5 py-2 ${canEdit ? "cursor-grab" : ""}`}
+                    >
+                      <span className="block truncate text-[13px] leading-tight font-bold text-[var(--navy)]">{p.name}</span>
+                      <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                        <span className={`rounded-[40px] px-1.5 py-px text-[10px] font-bold ${KIND_CLS[p.kind]}`}>{KIND_LABEL[p.kind]}</span>
+                        <span className="text-[10.5px] text-[var(--slate)]">{slotText(p.creneaux, iso)}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
-          {/* une colonne par tournée */}
+          {/* une bande par tournée */}
           {tours.map((t) => {
             const list = stopsOf(t.number);
             const v = t.vehicle;
             const sel = t.number === selected;
             const key = "t:" + t.number;
-            const picker = "w-full rounded-[10px] border-[1.5px] px-2 py-1.5 text-[12.5px] font-semibold text-[var(--navy)] outline-none focus:border-[var(--turquoise)]";
+            const picker = "w-full rounded-[10px] border-[1.5px] px-2 py-1.5 text-[12.5px] font-semibold text-[var(--navy)] outline-none focus:border-[var(--turquoise)] sm:w-[200px]";
             const usedBy = (other: PlanTour | undefined) => (other && other.number !== t.number ? ` (échange avec la tournée ${other.number})` : "");
+            const canSend = !!sent && iso >= new Date().toLocaleDateString("en-CA");
             return (
               <div
                 key={t.number}
@@ -323,71 +333,71 @@ export default function TourBoard({
                   e.preventDefault();
                   dropOn(t.number, null);
                 }}
-                className={`flex min-w-0 flex-col gap-2 rounded-2xl border-2 p-2.5 ${over === key ? "bg-[var(--input-bg)]" : "bg-[var(--card)]"}`}
+                className="overflow-hidden rounded-2xl border-2"
                 style={{ borderColor: over === key ? "var(--turquoise)" : t.color, boxShadow: sel ? `0 0 0 3px ${t.color}55` : undefined }}
               >
-                <div className="-mx-2.5 -mt-2.5 flex items-center gap-2 rounded-t-[13px] px-2.5 py-2 text-white" style={{ background: t.color }}>
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-white" style={{ background: t.color }}>
                   <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-white text-[24px] leading-none" aria-hidden>{v?.icon ?? "❔"}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-display text-[16px] font-extrabold">Tournée {t.number}</span>
-                    {refs[t.number] && <span className="block truncate text-[10.5px] font-bold tracking-wide opacity-90">N° {refs[t.number]}</span>}
-                    <span className="block truncate text-[11px] font-semibold opacity-90">{v ? [v.name, v.cubage ? `${v.cubage} m³` : null].filter(Boolean).join(" · ") : "Véhicule à choisir"}</span>
+                  <span className="min-w-[150px]">
+                    <span className="flex items-center gap-2">
+                      <span className="font-display text-[17px] font-extrabold">Tournée {t.number}</span>
+                      <span className="rounded-[40px] bg-white/25 px-2 py-px text-[10.5px] font-bold whitespace-nowrap">{list.length} arrêt{list.length > 1 ? "s" : ""}</span>
+                    </span>
+                    <span className="block text-[11px] font-semibold opacity-90">{v ? [v.name, v.cubage ? `${v.cubage} m³` : null].filter(Boolean).join(" · ") : "Véhicule à choisir"}</span>
+                    {refs[t.number] && <span className="block text-[10.5px] font-bold tracking-wide opacity-90">N° {refs[t.number]}</span>}
                   </span>
-                  <span className="flex-none rounded-[40px] bg-white/25 px-2 py-px text-[10.5px] font-bold">{list.length} arrêt{list.length > 1 ? "s" : ""}</span>
-                </div>
-                <select value={v?.id ?? ""} disabled={!canEdit} onChange={(e) => void change(t.number, "vehicle", e.target.value)} aria-label={`Véhicule de la tournée ${t.number}`} className={`${picker} ${v ? "border-[var(--border)] bg-[var(--input-bg)]" : "border-[var(--warn)] bg-[var(--warn-bg)]"}`}>
-                  <option value="">Véhicule : à choisir</option>
-                  {fleet.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.icon} {x.name}
-                      {usedBy(tours.find((o) => o.vehicle?.id === x.id))}
-                    </option>
-                  ))}
-                </select>
-                <select value={t.driverId ?? ""} disabled={!canEdit} onChange={(e) => void change(t.number, "driver", e.target.value)} aria-label={`Conducteur de la tournée ${t.number}`} className={`${picker} ${t.driverId ? "border-[var(--border)] bg-[var(--input-bg)]" : "border-[var(--warn)] bg-[var(--warn-bg)]"}`}>
-                  <option value="">Conducteur : à choisir</option>
-                  {drivers.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                      {usedBy(tours.find((o) => o.driverId === d.id))}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex min-h-[40px] flex-col gap-2">
-                  {list.length === 0 && <div className="rounded-xl border border-dashed border-[var(--border)] px-2.5 py-3 text-center text-[12px] text-[var(--slate)]">Glisse des points ici.</div>}
-                  {list.map((r, i) => card(r, i + 1, t.number, t.color))}
-                </div>
-                {sent && iso >= new Date().toLocaleDateString("en-CA") && (
-                  <div className="mt-auto border-t border-[var(--border)] pt-2 text-center">
-                    {sent[t.number] ? (
-                      <>
-                        <div className="rounded-xl bg-[var(--good-bg)] px-2 py-1.5 text-[12px] font-bold text-[var(--good)]">✓ Conducteur prévenu le {new Date(sent[t.number]).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</div>
-                        <div className="mt-1 text-[10.5px] text-[var(--slate)]">Il est averti de chaque changement.</div>
-                        {canEdit && <button type="button" disabled={sending === t.number} onClick={() => void publish(t.number)} className="text-[11.5px] font-bold text-[var(--slate)] underline disabled:opacity-50">Renvoyer</button>}
-                      </>
-                    ) : (
-                      <>
-                        {canEdit && (
-                          <button type="button" disabled={sending === t.number || !t.driverId || !list.some((r) => r.status !== "annule")} onClick={() => void publish(t.number)} className="w-full rounded-[40px] px-3 py-2 font-display text-[12.5px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-40" style={{ background: t.color }}>
-                            {sending === t.number ? "Envoi…" : "🔔 Envoyer « Ta tournée est prête »"}
-                          </button>
-                        )}
-                        <div className="mt-1 text-[10.5px] text-[var(--slate)]">{!t.driverId ? "Choisis d'abord le conducteur." : "Pas encore envoyée : aucune notification au conducteur."}</div>
-                      </>
+                  <select value={v?.id ?? ""} disabled={!canEdit} onChange={(e) => void change(t.number, "vehicle", e.target.value)} aria-label={`Véhicule de la tournée ${t.number}`} className={`${picker} ${v ? "border-[var(--border)] bg-[var(--input-bg)]" : "border-[var(--warn)] bg-[var(--warn-bg)]"}`}>
+                    <option value="">Véhicule : à choisir</option>
+                    {fleet.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.icon} {x.name}
+                        {usedBy(tours.find((o) => o.vehicle?.id === x.id))}
+                      </option>
+                    ))}
+                  </select>
+                  <select value={t.driverId ?? ""} disabled={!canEdit} onChange={(e) => void change(t.number, "driver", e.target.value)} aria-label={`Conducteur de la tournée ${t.number}`} className={`${picker} ${t.driverId ? "border-[var(--border)] bg-[var(--input-bg)]" : "border-[var(--warn)] bg-[var(--warn-bg)]"}`}>
+                    <option value="">Conducteur : à choisir</option>
+                    {drivers.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                        {usedBy(tours.find((o) => o.driverId === d.id))}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    {canSend && sent[t.number] && (
+                      <span className="text-right" title="Il est averti de chaque changement.">
+                        <span className="block rounded-[40px] bg-white px-3 py-1 text-[12px] font-bold" style={{ color: t.color }}>✓ Conducteur prévenu le {new Date(sent[t.number]).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+                        {canEdit && <button type="button" disabled={sending === t.number} onClick={() => void publish(t.number)} className="mt-0.5 mr-2 text-[11px] font-bold underline opacity-90 disabled:opacity-50">Renvoyer</button>}
+                      </span>
                     )}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelect(t.number);
-                    window.setTimeout(() => document.getElementById("tour-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
-                  }}
-                  className={`${sent && iso >= new Date().toLocaleDateString("en-CA") ? "" : "mt-auto "}rounded-[40px] border-[1.5px] px-3 py-1.5 font-display text-[12.5px] font-bold`}
-                  style={sel ? { background: t.color, borderColor: t.color, color: "#fff" } : { borderColor: t.color, color: t.color }}
-                >
-                  {sel ? "Itinéraire affiché ↓" : "Voir l'itinéraire"}
-                </button>
+                    {canSend && !sent[t.number] && canEdit && (
+                      <span className="text-right">
+                        <button type="button" disabled={sending === t.number || !t.driverId || !list.some((r) => r.status !== "annule")} onClick={() => void publish(t.number)} className="rounded-[40px] bg-white px-3 py-1.5 font-display text-[12.5px] font-bold disabled:cursor-not-allowed disabled:opacity-55" style={{ color: t.color }}>
+                          {sending === t.number ? "Envoi…" : "🔔 Envoyer « Ta tournée est prête »"}
+                        </button>
+                        <span className="block text-[10.5px] font-semibold opacity-90">{!t.driverId ? "Choisis d'abord le conducteur." : "Pas encore envoyée : aucune notification."}</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelect(t.number);
+                        window.setTimeout(() => document.getElementById("tour-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+                      }}
+                      className={`self-start rounded-[40px] border-[1.5px] border-white px-3 py-1.5 font-display text-[12.5px] font-bold ${sel ? "bg-white/25" : ""}`}
+                    >
+                      {sel ? "Itinéraire affiché ↓" : "Voir l'itinéraire"}
+                    </button>
+                  </span>
+                </div>
+                <div className="p-2.5" style={{ background: over === key ? "var(--input-bg)" : `${t.color}1f` }}>
+                  {list.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[var(--border)] px-2.5 py-2 text-center text-[12px] text-[var(--slate)]">Glisse des points ici.</div>
+                  ) : (
+                    <div className={STOP_GRID}>{list.map((r, i) => card(r, i + 1, t.number, t.color))}</div>
+                  )}
+                </div>
               </div>
             );
           })}
