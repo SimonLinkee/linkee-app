@@ -63,6 +63,7 @@ type DbStop = {
   stock_direction: string | null;
   scheduled_time: string | null;
   duration_min?: number | null;
+  sort_order?: number | null;
   partners: Rel | Rel[] | null;
   beneficiaries: Rel | Rel[] | null;
   collecte_items: DbItem[] | null;
@@ -92,6 +93,7 @@ type Stop = {
   passage?: Passage; // partner's "Checklist de passage" (key, isothermal boxes, containers rotation)
   phones: StopPhone[]; // numéros à appeler pour cet arrêt (contacts de la fiche) : un bouton « appeler » chacun
   duration?: number; // durée prévue sur place (min)
+  sort?: number; // rang dans la tournée (collectes.sort_order)
   result?: StopResult;
 };
 type StopPhone = { label: string; tel: string };
@@ -151,6 +153,7 @@ function rowToStop(r: DbStop, all: DbStop[], depotAddress: string): Stop {
     planned: r.planned_items?.map((p) => ({ id: p.id, name: p.name, colis: p.colis })),
     stockIn: r.kind === "stock" && r.stock_direction === "entree",
     duration: r.duration_min ?? 10,
+    sort: r.sort_order ?? 0,
     passage: ((one(r.partners)?.fiche ?? {}) as { passage?: Passage }).passage,
     phones: rel ? stopPhones(fiche, one(r.partners) ? "Partenaire" : "Association") : [],
     sitePhoto: one(r.partners)?.photo_url || undefined,
@@ -1082,7 +1085,7 @@ export default function JourneePage() {
       const [col, tpl, ovr, stock, veh, ses, wk] = await Promise.all([
         supabase
           .from("collectes")
-          .select("id,partner_id,kind,stock_direction,label,comment,status,motif,photos_count,photo_paths,planned_items,scheduled_time,duration_min,partners(name,category,address,fiche,photo_url),beneficiaries(name,category,address,fiche),collecte_items!collecte_id(denree,name,kg,source_collecte_id)" + tourCol)
+          .select("id,partner_id,kind,stock_direction,label,comment,status,motif,photos_count,photo_paths,planned_items,scheduled_time,duration_min,sort_order,partners(name,category,address,fiche,photo_url),beneficiaries(name,category,address,fiche),collecte_items!collecte_id(denree,name,kg,source_collecte_id)" + tourCol)
           .eq("scheduled_date", iso)
           .eq("source", "planning")
           .order("sort_order"),
@@ -1346,6 +1349,33 @@ export default function JourneePage() {
       return null;
     }
   }
+  /* ---------- ordre de la tournée : le logisticien fait monter ou descendre les arrêts qui restent à faire ---------- */
+  const [moving, setMoving] = useState(false);
+  /** Arrêt à faire le plus proche au-dessus (-1) ou en dessous (+1) : ceux déjà saisis gardent leur place. */
+  function neighbour(i: number, dir: -1 | 1) {
+    for (let k = i + dir; k >= 0 && k < stops.length; k += dir) if (stops[k].status === "todo") return k;
+    return -1;
+  }
+  async function moveStop(i: number, dir: -1 | 1) {
+    const j = neighbour(i, dir);
+    if (j < 0 || moving) return;
+    if (!navigator.onLine) return showToast("Il faut du réseau pour changer l'ordre.");
+    const next = [...stops];
+    [next[i], next[j]] = [next[j], next[i]];
+    // les rangs existants, rendus strictement croissants (deux arrêts peuvent avoir le même), puis redistribués dans le nouvel ordre
+    let last = -1;
+    const ranks = stops.map((s) => s.sort ?? 0).sort((a, b) => a - b).map((v) => (last = Math.max(v, last + 1)));
+    const changes = next.map((s, k) => ({ id: s.id, from: s.sort, to: ranks[k] })).filter((c) => c.from !== c.to);
+    setMoving(true);
+    setAccessOpen(new Set());
+    setStops(next.map((s, k) => ({ ...s, sort: ranks[k] })));
+    const res = await Promise.all(changes.map((c) => supabase.from("collectes").update({ sort_order: c.to }).eq("id", c.id)));
+    setMoving(false);
+    const bad = res.find((r) => r.error);
+    if (bad?.error) showToast("Ordre non enregistré : " + bad.error.message);
+    setReloadTick((t) => t + 1); // relit la base (et met à jour la copie hors ligne)
+  }
+
   /* ---------- camion: this week's declarations (tour photos, checks, receipts) ---------- */
   useEffect(() => {
     // le véhicule peut changer d'un jour à l'autre (plusieurs tournées) : on repart de zéro à chaque changement
@@ -1888,9 +1918,10 @@ export default function JourneePage() {
               const borderCls = isPause ? "border-l-[3px] border-dashed border-l-[var(--muted)]" : s.kind === "stock" ? "border-l-[3px] border-l-[var(--stock-accent)]" : s.kind === "dropoff" ? "border-l-[3px] border-l-[var(--dropoff)]" : s.kind === "exceptionnel" ? "border-l-[3px] border-l-[var(--exc-accent)]" : s.kind === "dechetterie" ? "border-l-[3px] border-l-[#6b7f3a]" : isMission ? "border-l-[3px] border-l-[#c2410c]" : "";
               const iconCls = isPause ? "bg-[var(--todo-bg)] text-[var(--slate)]" : s.kind === "stock" ? "bg-[var(--stock-accent-bg)] text-[var(--stock-accent)]" : s.kind === "dropoff" ? "bg-[var(--dropoff-bg)] text-[var(--dropoff)]" : s.kind === "exceptionnel" ? "bg-[var(--exc-accent-bg)] text-[var(--exc-accent)]" : s.kind === "dechetterie" ? "bg-[#6b7f3a1a] text-[#6b7f3a]" : isMission ? "bg-[#c2410c1a] text-[#c2410c]" : "bg-[var(--todo-bg)] text-[var(--slate)]";
               const badgeCls = isPause ? "bg-[var(--todo-bg)] text-[var(--slate)]" : s.status === "collecte" ? (s.kind === "dropoff" ? "bg-[var(--dropoff-bg)] text-[var(--dropoff)]" : "bg-[var(--good-bg)] text-[var(--good)]") : s.status === "annule" ? "bg-[var(--critical-bg)] text-[var(--critical)]" : "bg-[var(--todo-bg)] text-[var(--slate)]";
+              const canReorder = !done && !isPast && !isFuture && dayState !== "closed"; // flèches monter / descendre
               const orderCls = s.status === "collecte" ? "bg-[var(--good-bg)] text-[var(--good)]" : s.status === "annule" ? "bg-[var(--critical-bg)] text-[var(--critical)]" : "bg-[var(--todo-bg)] text-[var(--navy)]";
               return (
-                <div key={i}>
+                <div key={s.id}>
                   <div className={`rounded-[18px] border border-[var(--border)] bg-[var(--card)] px-4 py-3.5 shadow-[var(--shadow)] ${borderCls}`}>
                     <div
                       className={`flex items-center gap-3 ${isPause ? "" : "cursor-pointer"}`}
@@ -1968,9 +1999,29 @@ export default function JourneePage() {
                         <div className="text-[12px] text-[var(--slate)]">{s.cat}</div>
                         {!isPause && !done && (dayState === "running" || isPast) && openIdx !== i && <div className="mt-1 text-[11.5px] font-bold text-[var(--turquoise)]">Touchez pour saisir cet arrêt</div>}
                       </span>
-                      <span className={`rounded-[40px] px-[9px] py-[5px] text-[10.5px] font-bold tracking-[0.02em] whitespace-nowrap uppercase ${badgeCls}`}>{badge}</span>
-                      {!isPause && !done && !isFuture && (isPast || dayState !== "closed") && (
+                      {/* avec les flèches, l'étiquette « À faire » et le chevron laissent la place au nom sur téléphone */}
+                      {!canReorder && <span className={`rounded-[40px] px-[9px] py-[5px] text-[10.5px] font-bold tracking-[0.02em] whitespace-nowrap uppercase ${badgeCls}`}>{badge}</span>}
+                      {!canReorder && !isPause && !done && !isFuture && (isPast || dayState !== "closed") && (
                         <Icon className={`h-4 w-4 flex-none text-[var(--slate)] transition-transform ${openIdx === i ? "rotate-180" : ""}`} sw={2}><path d="M6 9 L12 15 L18 9" /></Icon>
+                      )}
+                      {canReorder && (
+                        <span className="flex flex-none flex-col gap-1.5">
+                          {([-1, 1] as const).map((dir) => (
+                            <button
+                              key={dir}
+                              type="button"
+                              aria-label={dir < 0 ? `Faire monter ${s.name}` : `Faire descendre ${s.name}`}
+                              disabled={moving || openIdx !== null || neighbour(i, dir) < 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void moveStop(i, dir);
+                              }}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] text-[var(--navy)] disabled:opacity-25"
+                            >
+                              <Icon className="h-5 w-5" sw={2.4}><path d={dir < 0 ? "M12 19 V5 M6 11 L12 5 L18 11" : "M12 5 V19 M6 13 L12 19 L18 13"} /></Icon>
+                            </button>
+                          ))}
+                        </span>
                       )}
                     </div>
 
