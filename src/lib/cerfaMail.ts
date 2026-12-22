@@ -117,6 +117,14 @@ function cerfaBoxProblem(): string {
   return `Il manque dans Vercel : ${missing.join(" et ")}. Variables que l'appli voit : ${seen.join(", ") || "aucune"}.`;
 }
 
+/** Aide après un refus de connexion : l'adresse essayée et la FORME du mot de passe enregistré, jamais son contenu. */
+function loginHint(box: Box): string {
+  const shape = /^[a-z]{16}$/i.test(box.pass)
+    ? "a bien la forme d'un mot de passe d'application (16 lettres) : il a donc été créé sur un autre compte, supprimé, ou mal recopié"
+    : `fait ${box.pass.length} caractères${/["']/.test(box.pass) ? ", guillemets compris" : ""} : ce n'est pas la forme d'un mot de passe d'application (16 lettres)`;
+  return ` Connexion essayée avec « ${box.user} ». Le mot de passe enregistré dans Vercel ${shape}.`;
+}
+
 /** Mail de test, sans pièce jointe : vérifie de quelle adresse partent les Cerfa. */
 export async function sendCerfaTest(to: string): Promise<{ ok: true; from: string; dedicated: boolean; problem?: string } | { ok: false; error: string }> {
   if (!isEmail(to)) return { ok: false, error: "Adresse e-mail invalide." };
@@ -124,7 +132,8 @@ export async function sendCerfaTest(to: string): Promise<{ ok: true; from: strin
   const box = cerfaBox() ?? mainBox();
   const text = "Bonjour,\n\nCeci est un message de test : les reçus fiscaux (Cerfa) Linkee partiront de cette adresse.\n\nL'équipe Linkee";
   const out = await deliver({ to: [to], subject: "Test d'envoi des Cerfa Linkee", html: esc(text).replace(/\n/g, "<br>"), text }, box);
-  return out.ok ? { ok: true, from: box?.from ?? process.env.MAIL_FROM ?? "", dedicated: !!cerfaBox(), problem: cerfaBox() ? undefined : cerfaBoxProblem() } : out;
+  return out.ok ? { ok: true, from: box?.from ?? process.env.MAIL_FROM ?? "", dedicated: !!cerfaBox(), problem: cerfaBox() ? undefined : cerfaBoxProblem() }
+    : { ok: false, error: out.error + (box && /535|Invalid login/i.test(out.error) ? loginHint(box) : "") };
 }
 
 /** Envoie le Cerfa PDF d'une demande émise ; enregistre le résultat dans cerfa_mails. */
