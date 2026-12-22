@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { adminClient, mailConfigured, sendCerfaMail } from "@/lib/cerfaMail";
+import { adminClient, cerfaMailConfigured, sendCerfaMail } from "@/lib/cerfaMail";
 import { cerfaAutoSendOf, cerfaDefaultRecipient, parisYmd } from "@/lib/cerfa";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
   const admin = adminClient();
   if (!admin) return NextResponse.json({ error: "SUPABASE_SERVICE_ROLE_KEY manquante" }, { status: 500 });
-  if (!mailConfigured()) return NextResponse.json({ skipped: "envoi de mails non configuré (RESEND_API_KEY / MAIL_FROM)" });
+  if (!cerfaMailConfigured()) return NextResponse.json({ skipped: "envoi de mails non configuré (RESEND_API_KEY / MAIL_FROM)" });
 
   const today = parisYmd(new Date());
   const { data: reqs, error } = await admin.from("cerfa_requests").select("id,issued_at,partners(fiche)").eq("status", "emise").not("cerfa_path", "is", null).gte("issued_at", new Date(Date.now() - 3 * 86400000).toISOString()).order("issued_at").limit(500);

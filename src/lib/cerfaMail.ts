@@ -1,7 +1,7 @@
 import { createClient as createAdminClient, type SupabaseClient } from "@supabase/supabase-js";
 import nodemailer from "nodemailer";
 import { promises as dnsPromises } from "dns";
-import { areEmails, cerfaPeriodPhrase, defaultCerfaMessage, splitEmails } from "@/lib/cerfa";
+import { areEmails, cerfaPeriodPhrase, defaultCerfaMessage, isEmail, splitEmails } from "@/lib/cerfa";
 
 // Envoi d'un Cerfa émis par mail. SERVEUR UNIQUEMENT : utilise la clé de service et les identifiants d'envoi.
 // Deux moyens d'envoi, au choix (le premier configuré est utilisé) :
@@ -9,6 +9,10 @@ import { areEmails, cerfaPeriodPhrase, defaultCerfaMessage, splitEmails } from "
 //      (par défaut « Linkee <SMTP_USER> ») — rien à changer côté DNS
 //   2) Resend : RESEND_API_KEY + MAIL_FROM (ex. « Linkee <cerfa@linkee.co> », domaine vérifié chez Resend)
 // MAIL_REPLY_TO (facultatif) : adresse qui reçoit les réponses.
+//
+// Les Cerfa peuvent partir d'une boîte à part (comptabilite@linkee.co), sans toucher aux autres mails de l'appli :
+// CERFA_SMTP_USER + CERFA_SMTP_PASS (mot de passe d'application Google) ; CERFA_MAIL_FROM et CERFA_MAIL_REPLY_TO facultatifs ;
+// CERFA_SMTP_HOST / CERFA_SMTP_PORT seulement si ce n'est pas Google (smtp.gmail.com, 465).
 
 export function adminClient(): SupabaseClient | null {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -26,20 +30,37 @@ async function resolveSmtpHost(host: string): Promise<string> {
   }
 }
 
-const smtpConfigured = () => !!process.env.SMTP_HOST && !!process.env.SMTP_USER && !!process.env.SMTP_PASS;
+type Box = { host: string; port: number; user: string; pass: string; from: string; replyTo?: string };
+
+/** La boîte générale de l'appli. */
+function mainBox(): Box | null {
+  const { SMTP_HOST: host, SMTP_USER: user, SMTP_PASS: pass } = process.env;
+  if (!host || !user || !pass) return null;
+  return { host, port: Number(process.env.SMTP_PORT) || 465, user, pass, from: process.env.MAIL_FROM || `Linkee <${user}>`, replyTo: process.env.MAIL_REPLY_TO };
+}
+
+/** La boîte réservée aux Cerfa, si elle est réglée. */
+function cerfaBox(): Box | null {
+  const user = process.env.CERFA_SMTP_USER?.trim();
+  const pass = process.env.CERFA_SMTP_PASS?.replace(/\s/g, ""); // Google affiche le mot de passe d'application avec des espaces
+  if (!user || !pass) return null;
+  return { host: process.env.CERFA_SMTP_HOST || "smtp.gmail.com", port: Number(process.env.CERFA_SMTP_PORT) || 465, user, pass, from: process.env.CERFA_MAIL_FROM || `Linkee Comptabilité <${user}>`, replyTo: process.env.CERFA_MAIL_REPLY_TO };
+}
+
 const resendConfigured = () => !!process.env.RESEND_API_KEY && !!process.env.MAIL_FROM;
-export const mailConfigured = () => smtpConfigured() || resendConfigured();
+export const mailConfigured = () => !!mainBox() || resendConfigured();
+export const cerfaMailConfigured = () => !!cerfaBox() || mailConfigured();
 
 type Mail = { to: string[]; subject: string; html: string; text: string; filename?: string; contentBase64?: string };
 
-/** Envoie le mail par la boîte SMTP si elle est configurée, sinon par Resend. */
-export async function deliver(m: Mail): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
-  if (smtpConfigured()) {
-    const port = Number(process.env.SMTP_PORT) || 465;
+/** Envoie le mail par la boîte SMTP donnée (la boîte générale par défaut), sinon par Resend. */
+export async function deliver(m: Mail, box: Box | null = mainBox()): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
+  if (box) {
+    const { host, port } = box;
     const message = {
-      from: process.env.MAIL_FROM || `Linkee <${process.env.SMTP_USER}>`,
+      from: box.from,
       to: m.to.join(", "),
-      ...(process.env.MAIL_REPLY_TO ? { replyTo: process.env.MAIL_REPLY_TO } : {}),
+      ...(box.replyTo ? { replyTo: box.replyTo } : {}),
       subject: m.subject,
       text: m.text,
       html: m.html,
@@ -51,8 +72,7 @@ export async function deliver(m: Mail): Promise<{ ok: true; id: string | null } 
     let last: unknown = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const host = process.env.SMTP_HOST as string;
-        const transport = nodemailer.createTransport({ host: await resolveSmtpHost(host), port, secure: port === 465, tls: { servername: host }, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }, connectionTimeout: 15000, socketTimeout: 30000 });
+        const transport = nodemailer.createTransport({ host: await resolveSmtpHost(host), port, secure: port === 465, tls: { servername: host }, auth: { user: box.user, pass: box.pass }, connectionTimeout: 15000, socketTimeout: 30000 });
         const info = await transport.sendMail(message);
         return { ok: true, id: info.messageId ?? null };
       } catch (e) {
@@ -90,6 +110,16 @@ export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 
 type Result = { ok: true; to: string } | { ok: false; error: string; code: "not_configured" | "invalid" | "not_found" | "not_issued" | "provider" };
 
+/** Mail de test, sans pièce jointe : vérifie de quelle adresse partent les Cerfa. */
+export async function sendCerfaTest(to: string): Promise<{ ok: true; from: string; dedicated: boolean } | { ok: false; error: string }> {
+  if (!isEmail(to)) return { ok: false, error: "Adresse e-mail invalide." };
+  if (!cerfaMailConfigured()) return { ok: false, error: "Aucune boîte d'envoi n'est réglée dans Vercel." };
+  const box = cerfaBox() ?? mainBox();
+  const text = "Bonjour,\n\nCeci est un message de test : les reçus fiscaux (Cerfa) Linkee partiront de cette adresse.\n\nL'équipe Linkee";
+  const out = await deliver({ to: [to], subject: "Test d'envoi des Cerfa Linkee", html: esc(text).replace(/\n/g, "<br>"), text }, box);
+  return out.ok ? { ok: true, from: box?.from ?? process.env.MAIL_FROM ?? "", dedicated: !!cerfaBox() } : out;
+}
+
 /** Envoie le Cerfa PDF d'une demande émise ; enregistre le résultat dans cerfa_mails. */
 type Rel<T> = T | T[] | null;
 const one = <T,>(v: Rel<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
@@ -119,7 +149,7 @@ export async function sendCerfaMail(opts: { admin: SupabaseClient; requestId: st
   const { admin, requestId, mode, sentBy } = opts;
   const list = splitEmails(opts.to); // un seul mail pour toutes les adresses
   const to = list.join(", ");
-  if (!mailConfigured()) return { ok: false, error: "L'envoi de mails n'est pas encore configuré (à renseigner dans Vercel : une boîte mail SMTP_HOST / SMTP_USER / SMTP_PASS, ou RESEND_API_KEY et MAIL_FROM).", code: "not_configured" };
+  if (!cerfaMailConfigured()) return { ok: false, error: "L'envoi de mails n'est pas encore configuré (à renseigner dans Vercel : une boîte mail SMTP_HOST / SMTP_USER / SMTP_PASS, ou RESEND_API_KEY et MAIL_FROM).", code: "not_configured" };
   if (!areEmails(opts.to)) return { ok: false, error: "Adresse e-mail invalide.", code: "invalid" };
 
   const { data: req } = await admin.from("cerfa_requests").select("id,status,total_value,issued_at,cerfa_path,cerfa_name,partners(name)").eq("id", requestId).maybeSingle();
@@ -146,7 +176,7 @@ export async function sendCerfaMail(opts: { admin: SupabaseClient; requestId: st
   const filename = (r.cerfa_name || `Cerfa-${partner}.pdf`).replace(/[^\w.\- ()]/g, "_");
 
   const subject = `Votre reçu fiscal Linkee${r.issued_at ? " — Cerfa du " + new Date(r.issued_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" }) : ""}`;
-  const out = await deliver({ to: list, subject, html, text, filename, contentBase64: content });
+  const out = await deliver({ to: list, subject, html, text, filename, contentBase64: content }, cerfaBox() ?? mainBox());
   if (!out.ok) {
     await log("erreur", out.error, null);
     return { ok: false, error: out.error, code: "provider" };

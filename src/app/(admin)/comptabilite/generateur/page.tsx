@@ -93,6 +93,7 @@ export default function CerfaGeneratorPage() {
   const [days, setDays] = useState<DonDay[] | null>(null);
   const [checked, setChecked] = useState<string[]>([]); // jours cochés
   const [month, setMonth] = useState("");
+  const [testTo, setTestTo] = useState("");
   const [version, setVersion] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const wantedPartner = useRef<string | null>(null); // réponses d'un partenaire quitté entre-temps : ignorées
@@ -338,6 +339,18 @@ export default function CerfaGeneratorPage() {
     setBusy(false);
   }
 
+  async function testMail() {
+    setBusy(true);
+    setMsg(null);
+    const res = await fetch("/api/cerfa/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: testTo.trim() }) }).catch(() => null);
+    const j = res ? ((await res.json().catch(() => ({}))) as { error?: string; from?: string; dedicated?: boolean }) : {};
+    setBusy(false);
+    if (!res?.ok) return setMsg({ ok: false, text: "Mail de test non envoyé : " + (j.error ?? "réseau indisponible") });
+    setMsg(j.dedicated
+      ? { ok: true, text: `Mail de test envoyé à ${testTo.trim()} depuis ${j.from}.` }
+      : { ok: false, text: `Mail de test envoyé depuis ${j.from} : la boîte dédiée aux Cerfa n'est pas encore réglée dans Vercel.` });
+  }
+
   function done(notice: Notice) {
     setMsg(notice);
     setVersion((v) => v + 1);
@@ -400,6 +413,21 @@ export default function CerfaGeneratorPage() {
         <input ref={fileInput} type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => void saveSignature(e.target.files?.[0])} />
         <button type="button" disabled={busy} onClick={() => fileInput.current?.click()} className={outline}>{signature ? "Remplacer" : "Déposer l'image"}</button>
       </div>
+
+      <form
+        className={`${card} mb-4 flex flex-wrap items-center gap-3`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void testMail();
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="text-[13.5px] font-bold text-[var(--navy)]">Adresse d&apos;envoi des Cerfa</div>
+          <div className="text-[12px] text-[var(--slate)]">Reçois un mail de test pour vérifier de quelle adresse ils partent. Aucun numéro n&apos;est utilisé.</div>
+        </div>
+        <input type="email" aria-label="Adresse qui reçoit le test" className={`${field} !w-[240px]`} value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="ton adresse e-mail" />
+        <button type="submit" disabled={busy || !testTo.includes("@")} className={outline}>Envoyer un test</button>
+      </form>
 
       <div className={`${card} mb-4`}>
         <div role="radiogroup" aria-label="Type de reçu" className="mb-4 flex flex-wrap gap-2">
