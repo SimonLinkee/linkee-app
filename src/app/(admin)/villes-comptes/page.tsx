@@ -22,7 +22,7 @@ function DepotAddressField({ value, onSave }: { value: string; onSave: (v: strin
   );
 }
 
-type Role = "en_attente" | "admin_principal" | "comptabilite" | "admin_local" | "resp_distribution" | "resp_rh" | "resp_logistique" | "logisticien" | "partenaire" | "beneficiaire" | "linker";
+type Role = "en_attente" | "admin_principal" | "comptabilite" | "admin_local" | "resp_distribution" | "resp_rh" | "resp_logistique" | "supercoordo" | "logisticien" | "partenaire" | "beneficiaire" | "linker";
 type City = { id: string; name: string; color?: string | null; depot_address?: string | null; stock_address?: string | null };
 type PartnerLite = { id: string; name: string; city_id: string };
 type BeneficiaryLite = { id: string; name: string; city_id: string };
@@ -44,13 +44,14 @@ const ROLE_LABELS: Record<Role, string> = {
   resp_distribution: "Resp. Distribution",
   resp_rh: "Responsable RH",
   resp_logistique: "Responsable logistique",
+  supercoordo: "SuperCoordo (bénévole)",
   logisticien: "Logisticien",
   partenaire: "Partenaire",
   beneficiaire: "Bénéficiaire",
   linker: "Linker (citoyen)",
   en_attente: "En attente",
 };
-const ROLE_ORDER: Role[] = ["admin_principal", "comptabilite", "resp_rh", "admin_local", "resp_distribution", "resp_logistique", "logisticien", "partenaire", "beneficiaire", "linker", "en_attente"];
+const ROLE_ORDER: Role[] = ["admin_principal", "comptabilite", "resp_rh", "admin_local", "resp_distribution", "resp_logistique", "supercoordo", "logisticien", "partenaire", "beneficiaire", "linker", "en_attente"];
 
 // One colour per role, used for the badge, the filter chips and the left edge of each row.
 const ROLE_COLOR: Record<Role, { solid: string; soft: string; text: string }> = {
@@ -60,6 +61,7 @@ const ROLE_COLOR: Record<Role, { solid: string; soft: string; text: string }> = 
   admin_local: { solid: "var(--turquoise)", soft: "var(--turquoise)", text: "#04262e" },
   resp_distribution: { solid: "#2a78d6", soft: "rgba(42,120,214,0.16)", text: "#2a78d6" },
   resp_logistique: { solid: "#0f8a5f", soft: "rgba(15,138,95,0.16)", text: "#0f8a5f" },
+  supercoordo: { solid: "#0e8fa8", soft: "rgba(14,143,168,0.16)", text: "#0e8fa8" },
   logisticien: { solid: "var(--stock-accent)", soft: "var(--stock-accent-bg)", text: "var(--stock-accent)" },
   partenaire: { solid: "var(--client-req)", soft: "var(--client-req-bg)", text: "var(--client-req)" },
   beneficiaire: { solid: "var(--dropoff)", soft: "var(--dropoff-bg)", text: "var(--dropoff)" },

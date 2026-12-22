@@ -17,7 +17,7 @@ const AUDIENCES: { k: Audience; label: string; hint: string }[] = [
   { k: "equipe", label: "Toute l'équipe", hint: "Logisticiens, responsables d'antenne, resp. distribution de la ville et le Superadmin." },
   { k: "linkers", label: "Tous les Linkers", hint: "Les Linkers (citoyens) de la ville." },
 ];
-const ROLE_LABEL: Record<string, string> = { resp_logistique: "Resp. logistique", logisticien: "Logisticien", admin_local: "Resp. d'antenne", resp_distribution: "Resp. distribution", comptabilite: "Comptabilité", admin_principal: "Superadmin", linker: "Linker" };
+const ROLE_LABEL: Record<string, string> = { resp_logistique: "Resp. logistique", supercoordo: "SuperCoordo", logisticien: "Logisticien", admin_local: "Resp. d'antenne", resp_distribution: "Resp. distribution", comptabilite: "Comptabilité", admin_principal: "Superadmin", linker: "Linker" };
 const SUGGESTIONS = ["Rappel : pense à prendre des photos à chaque collecte.", "Changement de dernière minute : regarde ton planning.", "Réunion d'équipe demain, merci de confirmer ta présence."];
 const fieldCls = "w-full rounded-[11px] border-[1.5px] border-[var(--border)] bg-[var(--input-bg)] px-3 py-2.5 text-[13.5px] font-medium text-[var(--navy)] outline-none focus:border-[var(--turquoise)]";
 const labelCls = "mb-1.5 block text-[11.5px] font-bold tracking-[0.03em] text-[var(--slate)] uppercase";

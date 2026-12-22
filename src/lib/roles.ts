@@ -1,4 +1,4 @@
-export type Role = 'en_attente' | 'admin_principal' | 'comptabilite' | 'admin_local' | 'resp_distribution' | 'resp_rh' | 'resp_logistique' | 'logisticien' | 'partenaire' | 'beneficiaire' | 'linker'
+export type Role = 'en_attente' | 'admin_principal' | 'comptabilite' | 'admin_local' | 'resp_distribution' | 'resp_rh' | 'resp_logistique' | 'supercoordo' | 'logisticien' | 'partenaire' | 'beneficiaire' | 'linker'
 
 /** Superadmin or Comptabilité: same data rights (see migration 043). Account management stays Superadmin-only. */
 export const isSuper = (role: string | null | undefined) => role === 'admin_principal' || role === 'comptabilite'
@@ -45,6 +45,7 @@ export const ROLE_LABEL: Record<string, string> = {
   resp_distribution: 'Resp. Distribution',
   resp_rh: 'Responsable RH',
   resp_logistique: 'Responsable logistique',
+  supercoordo: 'SuperCoordo',
   logisticien: 'Logisticien',
   partenaire: 'Partenaire',
   beneficiaire: 'Bénéficiaire',
@@ -65,6 +66,8 @@ export function homeForRole(role: string): string {
       return '/organigramme'
     case 'resp_logistique':
       return '/planning'
+    case 'supercoordo':
+      return '/supercoordo'
     case 'logisticien':
       return '/journee'
     case 'partenaire':
@@ -105,6 +108,7 @@ export function isAllowed(role: string, path: string): boolean {
   if (role === 'resp_distribution') return DISTRIB_PATHS.some((p) => under(path, p))
   if (role === 'resp_rh') return RH_PATHS.some((p) => under(path, p))
   if (role === 'resp_logistique') return LOGISTIQUE_PATHS.some((p) => under(path, p))
+  if (role === 'supercoordo') return under(path, '/supercoordo') // bénévole : ses distributions seulement (migration 128)
   if (role === 'logisticien') return under(path, '/journee')
   if (role === 'partenaire') return under(path, '/espace-partenaire')
   if (role === 'beneficiaire') return under(path, '/espace-beneficiaire')

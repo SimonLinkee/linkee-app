@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 // Account creation / password reset need the Supabase *service role* key, which must never reach the browser.
 // It lives only in the server environment variable SUPABASE_SERVICE_ROLE_KEY.
 
-const ROLES = ["en_attente", "admin_principal", "comptabilite", "resp_rh", "admin_local", "resp_distribution", "resp_logistique", "logisticien", "partenaire", "beneficiaire", "linker"];
+const ROLES = ["en_attente", "admin_principal", "comptabilite", "resp_rh", "admin_local", "resp_distribution", "resp_logistique", "supercoordo", "logisticien", "partenaire", "beneficiaire", "linker"];
 
 async function requireMainAdmin() {
   const supabase = await createClient();
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
   const upd = await admin
     .from("profiles")
     .upsert({ id, email, full_name: body.full_name?.trim() || null, role, city_id: body.city_id || null, active: true });
-  if (upd.error) return NextResponse.json({ error: upd.error.message }, { status: 500 });
+  if (upd.error) return NextResponse.json({ error: /enum user_role/i.test(upd.error.message) ? "Compte créé, mais sans son rôle : exécute d'abord la migration qui ajoute ce rôle, puis change le rôle du compte ci-dessous." : upd.error.message }, { status: 500 });
 
   if (role === "partenaire" && body.partner_ids?.length) {
     const links = await admin.from("partner_users").insert(body.partner_ids.map((partner_id) => ({ profile_id: id, partner_id })));

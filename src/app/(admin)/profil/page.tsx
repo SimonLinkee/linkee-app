@@ -27,7 +27,7 @@ export default function ProfilPage() {
     admin_local: "Responsable d'antenne",
     resp_distribution: "Resp. Distribution",
     resp_rh: "Responsable RH",
-    resp_logistique: "Responsable logistique",
+    resp_logistique: "Responsable logistique", supercoordo: "SuperCoordo",
     logisticien: "Logisticien",
     partenaire: "Partenaire",
     beneficiaire: "Bénéficiaire",
