@@ -21,18 +21,22 @@ export function cerfaFrequencyOf(fiche: Record<string, unknown> | null | undefin
   return CERFA_FREQUENCIES.some((f) => f.k === v) ? (v as CerfaFrequency) : "annuel";
 }
 
-export type CerfaStatus = "soumise" | "validee" | "emise" | "refusee";
+export type CerfaStatus = "generee" | "soumise" | "validee" | "emise" | "refusee" | "annulee";
 export const CERFA_STATUS_LABEL: Record<CerfaStatus, string> = {
+  generee: "Générée, à valider",
   soumise: "Soumise",
   validee: "Validée",
   emise: "Émise",
   refusee: "Refusée",
+  annulee: "Annulée",
 };
 export const CERFA_STATUS_STYLE: Record<CerfaStatus, { bg: string; fg: string }> = {
+  generee: { bg: "var(--warn-bg)", fg: "var(--warn)" },
   soumise: { bg: "var(--track)", fg: "var(--slate)" },
   validee: { bg: "rgba(42,120,214,.16)", fg: "#2a78d6" },
   emise: { bg: "var(--good-bg)", fg: "var(--good)" },
   refusee: { bg: "var(--critical-bg)", fg: "var(--critical)" },
+  annulee: { bg: "var(--critical-bg)", fg: "var(--critical)" },
 };
 
 /** Une demande de Cerfa avec ses documents, telle que lue par le partenaire (et plus tard la Comptabilité). */

@@ -103,6 +103,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   const [late, setLate] = useState<Late[]>([]);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   const [mails, setMails] = useState<CerfaMailRow[]>([]);
+  const [generated, setGenerated] = useState<Record<string, string>>({}); // demandes venues du générateur : demande → numéro de reçu
   const [mailDlg, setMailDlg] = useState<{ row: Row; to: string; custom: boolean; message: string; options: CerfaRecipient[]; busy: boolean; error: string | null } | null>(null);
   const [cityNames, setCityNames] = useState<Record<string, string>>({});
   const [delDlg, setDelDlg] = useState<{ row: Row; busy: boolean; error: string | null } | null>(null); // suppression définitive d'une demande
@@ -163,6 +164,8 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
     supabase.rpc("cerfa_late_partners").then(({ data }) => setLate((data ?? []) as Late[]));
     supabase.from("cerfa_periods").select("partner_id,city_id,period_start,period_end,missing,partners(name)").eq("status", "attente").order("period_start").then(({ data, error }) => !error && setWaiting((data ?? []) as unknown as Waiting[]));
     loadMails();
+    // silencieux : réservé à la comptabilité, et la colonne n'existe qu'après la migration 127
+    supabase.from("cerfa_receipts").select("number,request_id").not("request_id", "is", null).then(({ data }) => setGenerated(Object.fromEntries((data ?? []).map((r) => [r.request_id as string, r.number as string]))));
     supabase.from("cities").select("id,name").then(({ data }) => setCityNames(Object.fromEntries((data ?? []).map((c) => [c.id as string, c.name as string]))));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -185,12 +188,12 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   );
 
   const visible = inScope
-    .filter((r) => (status === "all" ? true : status === "actives" ? r.status === "soumise" || r.status === "validee" : r.status === status))
+    .filter((r) => (status === "all" ? true : status === "actives" ? r.status === "generee" || r.status === "soumise" || r.status === "validee" : r.status === status))
     .filter((r) => !cityId || r.city_id === cityId)
     .filter((r) => !partnerId || r.partner_id === partnerId)
     .sort((a, b) => {
-      const aa = a.status === "soumise" || a.status === "validee";
-      const bb = b.status === "soumise" || b.status === "validee";
+      const aa = a.status === "generee" || a.status === "soumise" || a.status === "validee";
+      const bb = b.status === "generee" || b.status === "soumise" || b.status === "validee";
       if (aa !== bb) return aa ? -1 : 1; // en cours d'abord, la plus ancienne en premier ; le reste du plus récent au plus ancien
       return aa ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at);
     });
@@ -572,6 +575,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
               <div key={r.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]" style={{ borderLeft: `4px solid ${st.fg}` }}>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span className="font-display text-[16px] font-black text-[var(--navy)]">{first(r.partners)?.name ?? "Partenaire"}</span>
+                  {generated[r.id] && <span className="rounded-[40px] bg-[var(--track)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--navy)]">Générateur · n° {generated[r.id]}</span>}
                   <span className="text-[12px] font-semibold text-[var(--slate)]">{first(r.cities)?.name ?? ""}</span>
                   {r.auto && r.period_start && r.period_end ? <span className="rounded-[40px] bg-[var(--turq-bg,#e3f5f9)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#0e6b7a]">{r.period_start === r.period_end ? <>Automatique · collecte du {new Date(r.period_start + "T12:00:00").toLocaleDateString("fr-FR")}</> : <>Automatique · du {new Date(r.period_start + "T12:00:00").toLocaleDateString("fr-FR")} au {new Date(r.period_end + "T12:00:00").toLocaleDateString("fr-FR")}</>}</span> : <span className="text-[12px] text-[var(--slate)]">demandé le {fmtDay(r.created_at)}</span>}
                   <span className="flex-1" />
@@ -649,6 +653,9 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                 )}
 
                 <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {r.status === "generee" && (canIssue
+                    ? <Link href="/comptabilite/generateur#recus" className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--panel-fg)]">Relire et valider</Link>
+                    : <span className="text-[12px] text-[var(--slate)]">Préparé par la comptabilité, en attente de sa validation.</span>)}
                   {r.status === "soumise" && (
                     <>
                       <button type="button" disabled={busy} onClick={() => review(r.id, "validee")} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--panel-fg)] disabled:opacity-50">Valider</button>
@@ -669,7 +676,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                       ✉ {mails.some((m) => m.request_id === r.id && m.status === "envoye") ? "Renvoyer par mail" : "Envoyer par mail"}
                     </button>
                   )}
-                  {canIssue && (
+                  {canIssue && !generated[r.id] && r.status !== "generee" && (
                     <>
                       <span className="flex-1" />
                       <button type="button" onClick={() => setDelDlg({ row: r, busy: false, error: null })} className="rounded-[40px] border-[1.5px] border-[var(--border)] px-3.5 py-2 font-display text-[12px] font-bold text-[var(--slate)] hover:border-[var(--critical)] hover:bg-[var(--critical-bg)] hover:text-[var(--critical)]">
@@ -692,12 +699,12 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                     <div className="mt-2.5 text-[12px]">
                       {lastOk ? (
                         <span className="inline-block rounded-[40px] bg-[rgba(42,120,214,.14)] px-2.5 py-1 font-semibold text-[#2a78d6]">✉ Envoyé le {when(lastOk.sent_at)} à {lastOk.to_email}{lastOk.mode === "auto" ? " (envoi automatique)" : ""}</span>
-                      ) : auto.enabled ? (
+                      ) : auto.enabled && !generated[r.id] ? (
                         <span className={dest ? "text-[var(--slate)]" : "font-semibold text-[var(--critical)]"}>
                           ✉ Envoi automatique dès l&apos;émission{dest ? <> à {dest.email}</> : " — mais aucune adresse e-mail n'est renseignée sur la fiche du partenaire"} (nouvel essai chaque matin en cas d&apos;échec).
                         </span>
                       ) : (
-                        <span className="text-[var(--slate)]">✉ Pas encore envoyé par mail (envoi à la main, ou envoi automatique désactivé sur la fiche du partenaire).</span>
+                        <span className="text-[var(--slate)]">✉ Pas encore envoyé par mail{generated[r.id] ? "." : " (envoi à la main, ou envoi automatique désactivé sur la fiche du partenaire)."}</span>
                       )}
                       {lastErr && <div className="mt-1 font-semibold text-[var(--critical)]">Dernier essai en échec ({when(lastErr.sent_at)}) : {lastErr.error}</div>}
                       {ml.length > 0 && (

@@ -7,7 +7,7 @@ type Place = { siret?: string; adresse?: string; numero_voie?: string | null; in
 type Result = { siren: string; nom_complet?: string; nom_raison_sociale?: string; nature_juridique?: string; siege?: Place; matching_etablissements?: Place[] };
 
 /** Découpe « 17 BOULEVARD HAUSSMANN 75009 PARIS » comme le demande le formulaire. */
-function address(p: Place): Pick<Company, "addrNumber" | "addrStreet" | "postalCode" | "city"> {
+export function parseAddress(p: Place): Pick<Company, "addrNumber" | "addrStreet" | "postalCode" | "city"> {
   if (p.libelle_voie) {
     return {
       addrNumber: [p.numero_voie, p.indice_repetition].filter(Boolean).join(" "),
@@ -29,6 +29,6 @@ export async function searchCompanies(query: string): Promise<Company[]> {
   return (json.results ?? []).map((r) => {
     // un SIRET désigne un établissement précis : on prend son adresse plutôt que celle du siège
     const place = (q.length === 14 ? [...(r.matching_etablissements ?? []), r.siege].find((e) => e?.siret === q) : r.siege) ?? r.siege ?? {};
-    return { siren: r.siren, name: r.nom_raison_sociale ?? r.nom_complet ?? "", legalForm: legalFormLabel(r.nature_juridique), ...address(place) };
+    return { siren: r.siren, name: r.nom_raison_sociale ?? r.nom_complet ?? "", legalForm: legalFormLabel(r.nature_juridique), ...parseAddress(place) };
   });
 }
