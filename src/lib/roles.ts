@@ -1,10 +1,13 @@
-export type Role = 'en_attente' | 'admin_principal' | 'comptabilite' | 'admin_local' | 'resp_distribution' | 'resp_rh' | 'logisticien' | 'partenaire' | 'beneficiaire' | 'linker'
+export type Role = 'en_attente' | 'admin_principal' | 'comptabilite' | 'admin_local' | 'resp_distribution' | 'resp_rh' | 'resp_logistique' | 'logisticien' | 'partenaire' | 'beneficiaire' | 'linker'
 
 /** Superadmin or Comptabilité: same data rights (see migration 043). Account management stays Superadmin-only. */
 export const isSuper = (role: string | null | undefined) => role === 'admin_principal' || role === 'comptabilite'
 
 /** Peut administrer (modifier) sa ville : Superadmin, Comptabilité et Responsable d'antenne (pour SA ville — la base le garantit). */
 export const canAdminCity = (role: string | null | undefined) => isSuper(role) || role === 'admin_local'
+
+/** Peut modifier le Planning, les tournées, le Stock et la Flotte de sa ville : les admins + le Responsable logistique (migration 122). */
+export const canPlan = (role: string | null | undefined) => canAdminCity(role) || role === 'resp_logistique'
 
 // Screen access per role (data rules are enforced again in the database, see migrations 018 and 020):
 //   admin_principal   = Superadmin              : everything (mobile version: /mobile, reduced) — can also preview /linker
@@ -30,6 +33,8 @@ const ANTENNE_PATHS = ['/dashboard', '/calendrier', '/projets', '/documents-util
 // '/organigramme' : trombinoscope de l'équipe (PC) — équipe interne seulement : le logisticien, les Linkers, partenaires et
 // associations n'y ont pas accès. Le Responsable RH (rôle national à part) n'a, pour l'instant, que l'organigramme et son profil.
 const DISTRIB_PATHS = ['/calendrier', '/documents-utiles', '/distributions', '/village-associatif', '/organigramme', '/profil', '/version', '/saisie-mobile', '/mobile/links', '/mobile/remontees']
+// Responsable logistique (migration 122) : Planning, Stock et Flotte de sa ville, rien d'autre.
+const LOGISTIQUE_PATHS = ['/planning', '/stock', '/flotte', '/profil', '/version']
 const RH_PATHS = ['/calendrier', '/documents-utiles', '/organigramme', '/profil']
 const LINKER_PATHS = ['/linker']
 
@@ -39,6 +44,7 @@ export const ROLE_LABEL: Record<string, string> = {
   admin_local: "Responsable d'antenne",
   resp_distribution: 'Resp. Distribution',
   resp_rh: 'Responsable RH',
+  resp_logistique: 'Responsable logistique',
   logisticien: 'Logisticien',
   partenaire: 'Partenaire',
   beneficiaire: 'Bénéficiaire',
@@ -57,6 +63,8 @@ export function homeForRole(role: string): string {
       return '/version' // choice between the PC version and the quick mobile entry
     case 'resp_rh':
       return '/organigramme'
+    case 'resp_logistique':
+      return '/planning'
     case 'logisticien':
       return '/journee'
     case 'partenaire':
@@ -92,6 +100,7 @@ export function isAllowed(role: string, path: string): boolean {
   if (role === 'admin_local') return ANTENNE_PATHS.some((p) => under(path, p))
   if (role === 'resp_distribution') return DISTRIB_PATHS.some((p) => under(path, p))
   if (role === 'resp_rh') return RH_PATHS.some((p) => under(path, p))
+  if (role === 'resp_logistique') return LOGISTIQUE_PATHS.some((p) => under(path, p))
   if (role === 'logisticien') return under(path, '/journee')
   if (role === 'partenaire') return under(path, '/espace-partenaire')
   if (role === 'beneficiaire') return under(path, '/espace-beneficiaire')

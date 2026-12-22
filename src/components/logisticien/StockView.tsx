@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { useTourVehicles } from "@/lib/useTourVehicles";
+import { useMyVehicles } from "@/lib/useTourVehicles";
 import { STOCK_CATEGORIES } from "@/lib/stats";
 import { CONTAINERS, DEFAULT_CONTAINER, containerName, isWeightMode } from "@/lib/stockContainers";
 
@@ -50,7 +50,7 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
   const [outDate, setOutDate] = useState(() => isoOf(new Date()));
   const [outTime, setOutTime] = useState("");
   const [lines, setLines] = useState<OutLine[]>([{ uid: uid(), productId: "", units: "" }]);
-  const { vehicles, vehicleId, setVehicleId, vehicleName } = useTourVehicles(supabase, cityId);
+  const { multi, vehicles, vehicleId, setVehicleId, vehicleName } = useMyVehicles(supabase, cityId, outDate); // son véhicule, rien d'autre
   // compléter une référence
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Form>({ gram: "", upc: "", colis: "", kind: "dlc", date: "", container: DEFAULT_CONTAINER });
@@ -200,7 +200,8 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
       if (colis > it.colis) return setMsg(`Il ne reste que ${it.colis * it.upc} unités (${it.colis} colis) pour ${it.name}.`);
       needs.set(id, { colis, units: colis * it.upc });
     }
-    if (vehicles.length > 0 && !vehicleId) return setMsg("Choisis le véhicule qui doit charger.");
+    if (multi && vehicles.length === 0) return setMsg("Aucun véhicule ne t'est attribué ce jour-là : la sortie doit être planifiée par ton responsable logistique.");
+    if (multi && !vehicleId) return setMsg("Choisis lequel de tes véhicules charge.");
     const dest = dests.find((d) => d.name === outDest);
     setBusy(true);
     const { error } = await supabase.rpc("plan_stock_out", {
@@ -362,15 +363,22 @@ export default function StockView({ cityId, onPlanned }: { cityId: string | null
             );
           })}
           <button type="button" onClick={() => setLines([...lines, { uid: uid(), productId: "", units: "" }])} className="h-[52px] rounded-2xl border-2 border-dashed border-[#b97600] text-[15px] font-bold text-[#b97600]">+ Ajouter un produit</button>
-          {vehicles.length > 0 && (
+          {multi && (vehicles.length === 0 ? (
+            <p className="rounded-2xl bg-[var(--warn-bg)] px-4 py-3 text-[13px] font-semibold text-[var(--warn)]">Aucun véhicule ne t&apos;est attribué ce jour-là : la sortie doit être planifiée par ton responsable logistique.</p>
+          ) : vehicles.length === 1 ? (
             <div>
               <span className={label}>Véhicule qui charge</span>
+              <p className="rounded-2xl bg-[var(--input-bg)] px-4 py-3 text-[15px] font-bold text-[var(--navy)]">{vehicles[0].name} (ton véhicule)</p>
+            </div>
+          ) : (
+            <div>
+              <span className={label}>Lequel de tes véhicules charge ?</span>
               <select className={field} value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
-                <option value="">Choisir le véhicule…</option>
+                <option value="">Choisir…</option>
                 {vehicles.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
               </select>
             </div>
-          )}
+          ))}
           <button type="button" disabled={busy} onClick={saveOut} className="h-[58px] rounded-2xl bg-[#b97600] font-display text-[19px] font-bold text-white disabled:opacity-50">{busy ? "Planification…" : "Planifier la sortie"}</button>
           <p className="text-center text-[12px] text-[var(--slate)]">Indique des unités : les colis à sortir sont calculés (colis entiers). Deux arrêts sont créés le jour choisi : la prise au dépôt, puis la dépose chez le destinataire. Le stock baisse quand tu confirmes la prise.</p>
         </div>

@@ -7,7 +7,7 @@ import { CONTAINERS, DEFAULT_CONTAINER, containerName, isWeightMode } from "@/li
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useCity } from "@/components/admin/CityContext";
-import { canAdminCity } from "@/lib/roles";
+import { canPlan } from "@/lib/roles";
 
 type StockItem = {
   id: string;
@@ -680,7 +680,7 @@ export default function StockPage() {
                         </div>
                         <div className="mt-0.5 text-[11.5px] text-[var(--muted)]">{h.items.map((it) => `${it.produit} (${it.colis} colis)`).join(", ")}</div>
                       </div>
-                      {canAdminCity(role) && (
+                      {canPlan(role) && (
                         <button
                           type="button"
                           disabled={undoingId === h.id}
@@ -876,7 +876,7 @@ export default function StockPage() {
                         <path d="M4 20 L4.8 16.5 L16 5.3 C 16.8 4.5, 18 4.5, 18.8 5.3 L18.7 5.2 C 19.5 6, 19.5 7.2, 18.7 8 L7.5 19.2 Z M14 7 L17 10" />
                       </svg>
                     </button>
-                    {canAdminCity(role) && (
+                    {canPlan(role) && (
                       <button
                         type="button"
                         onClick={() => deleteItem(it)}

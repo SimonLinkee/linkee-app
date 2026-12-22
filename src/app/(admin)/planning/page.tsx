@@ -12,7 +12,7 @@ import AdminStopModal from "@/components/planning/AdminStopModal";
 import dynamic from "next/dynamic";
 import type { MapPoint } from "@/components/RouteMap";
 import { formatCreneaux, slotsForDate, type Creneaux } from "@/lib/creneaux";
-import { canAdminCity } from "@/lib/roles";
+import { canPlan } from "@/lib/roles";
 import DayLinks from "@/components/planning/DayLinks";
 import VehicleBoard, { type BoardPlace } from "@/components/planning/VehicleBoard";
 
@@ -293,7 +293,7 @@ const SELECT_DAY =
 export default function PlanningPage() {
   const supabase = useMemo(() => createClient(), []);
   const { cityId, city, depotAddress, stockAddress, role } = useCity(); // the page remounts when the city changes
-  const ro = !canAdminCity(role); // le Responsable d'antenne modifie le planning de sa ville (migration 047)
+  const ro = !canPlan(role); // modifient : admins de la ville (migration 047) et Responsable logistique (migration 122)
   const DEPOT = { name: DEPOT_NAME, address: depotAddress };
   const DEPOT_PLACE = depotPlace(stockAddress); // prise / dépose au stock : adresse du stock (celle de l'entrepôt si la ville n'en a pas d'autre)
   const DEPOT_IN_PLACE = depotInPlace(stockAddress);
@@ -1000,6 +1000,7 @@ export default function PlanningPage() {
 
   function addPlaceToTour() {
     const place = places.find((p) => p.key === addPlaceKey);
+    if (place?.citizen && role === "resp_logistique") return showToast("Les Links bénévoles sont lancés par le responsable d'antenne.");
     if (place?.citizen) { void launchLink(place); return; }
     if (place) insertStop(place, place.kind, {}).then((ok) => ok && showToast(`${place.name} ajouté à la tournée.`));
   }
@@ -1222,7 +1223,7 @@ export default function PlanningPage() {
               )}
             </div>
           )}
-          {!ro && iso >= isoDate(new Date()) && linkReminders.length > 0 && (
+          {!ro && role !== "resp_logistique" && iso >= isoDate(new Date()) && linkReminders.length > 0 && (
             <div className="mb-3 rounded-2xl border-[1.5px] border-[#eb6834] bg-[rgba(235,104,52,.08)] p-4">
               <h4 className="mb-2.5 font-display text-[15px] font-extrabold text-[#eb6834]">Links citoyens à prévoir ({linkReminders.filter((r) => !r.linked).length})</h4>
               <div className="flex flex-col gap-2">

@@ -266,7 +266,7 @@ export type NavItem = (typeof NAV_ITEMS)[number];
 
 /** Onglets accessibles selon le rôle (même règle pour l'ancien menu et le nouveau). */
 export function navFor(role: string): NavItem[] {
-  const rolePaths: string[] | null = role === "resp_distribution" ? ["/calendrier", "/documents-utiles", "/distributions", "/village-associatif", "/organigramme", "/profil", "/remontees"] : role === "resp_rh" ? ["/calendrier", "/documents-utiles", "/organigramme", "/profil", "/remontees"] : null;
+  const rolePaths: string[] | null = role === "resp_logistique" ? ["/planning", "/stock", "/flotte", "/profil", "/remontees"] : role === "resp_distribution" ? ["/calendrier", "/documents-utiles", "/distributions", "/village-associatif", "/organigramme", "/profil", "/remontees"] : role === "resp_rh" ? ["/calendrier", "/documents-utiles", "/organigramme", "/profil", "/remontees"] : null;
   return NAV_ITEMS.filter((n) => (role ? !rolePaths || rolePaths.includes(n.href) : false)).filter((n) => n.href !== "/remontees" || role !== "admin_principal");
 }
 
@@ -281,7 +281,7 @@ export const SUPER_ITEM = {
   ),
 };
 
-const ROLE_SHORT: Record<string, string> = { admin_principal: "Superadmin", comptabilite: "Comptabilité", admin_local: "Responsable d'antenne", resp_distribution: "Resp. Distribution", resp_rh: "Responsable RH", logisticien: "Logisticien" };
+const ROLE_SHORT: Record<string, string> = { admin_principal: "Superadmin", comptabilite: "Comptabilité", admin_local: "Responsable d'antenne", resp_distribution: "Resp. Distribution", resp_rh: "Responsable RH", resp_logistique: "Responsable logistique", logisticien: "Logisticien" };
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -295,7 +295,7 @@ export function Sidebar() {
   // Superadmin: everything · Responsable d'antenne: Distribution, Stock, Planning · Resp. Distribution: Distribution only
   // Superadmin, Comptabilité et Responsable d'antenne (pour sa ville) voient tout le menu ; la section "Superadmin"
   // (Villes & comptes, Historique) ne s'affiche que pour le Superadmin.
-  const rolePaths: string[] | null = me.role === "resp_distribution" ? ["/calendrier", "/documents-utiles", "/distributions", "/village-associatif", "/organigramme", "/profil", "/remontees"] : me.role === "resp_rh" ? ["/calendrier", "/documents-utiles", "/organigramme", "/profil", "/remontees"] : null;
+  const rolePaths: string[] | null = me.role === "resp_logistique" ? ["/planning", "/stock", "/flotte", "/profil", "/remontees"] : me.role === "resp_distribution" ? ["/calendrier", "/documents-utiles", "/distributions", "/village-associatif", "/organigramme", "/profil", "/remontees"] : me.role === "resp_rh" ? ["/calendrier", "/documents-utiles", "/organigramme", "/profil", "/remontees"] : null;
   // « Remontées » : onglet utilisateur pour tous les rôles sauf le Superadmin, qui a « Remontées APP » à la place
   // Le menu est le même quelle que soit la ville affichée (et en vue « Toutes les villes ») : seules les pages d'une ville demandent d'en choisir une.
   const visibleNav = NAV_ITEMS
