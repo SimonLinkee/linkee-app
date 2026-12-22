@@ -86,6 +86,10 @@ function under(path: string, base: string) {
 export function isAllowed(role: string, path: string): boolean {
   if (under(path, '/api')) return true // API routes check the caller's role themselves
   if (under(path, '/en-attente')) return true
+  // formulaire officiel vierge (public/modeles), chargé par le générateur de Cerfa : rien de privé dedans
+  if (under(path, '/modeles')) return true
+  // générateur de Cerfa : « /comptabilite » est ouvert au Responsable d'antenne, mais pas cette page
+  if (under(path, '/comptabilite/generateur')) return role === 'admin_principal' || role === 'comptabilite'
   // the Linker intro page and the self-signup flow are reachable while still "en_attente" (or logged out — see middleware.ts)
   if (path === '/linker' || under(path, '/linker/inscription')) return true
   // readable by anyone, logged in or not (see middleware.ts for the logged-out case)

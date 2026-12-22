@@ -9,7 +9,7 @@ export const BACKUP_TABLES = [
   "day_sessions", "stock_items", "stock_movements", "documents", "audit_log", "cerfa_requests", "cerfa_request_documents", "remontees", "remontee_messages",
 ];
 // tables de migrations récentes : absentes tant que la migration n'est pas passée, la sauvegarde ne doit pas s'arrêter pour ça
-const OPTIONAL_TABLES = ["day_tours", "tour_records", "tour_record_counters"];
+const OPTIONAL_TABLES = ["day_tours", "tour_records", "tour_record_counters", "cerfa_receipts", "cerfa_receipt_counters"];
 
 const KEEP_DAYS = 30;
 const AUDIT_KEEP_DAYS = 400;

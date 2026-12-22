@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useCity } from "@/components/admin/CityContext";
+import Link from "next/link";
 import { isSuper } from "@/lib/roles";
 import { openDocument } from "@/lib/documents";
 import { cerfaDatePart, cerfaFileName, readOrderNumber } from "@/lib/cerfaName";
@@ -325,6 +326,12 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   return (
     <div>
       <div className="mb-4">
+        {canIssue && !compact && (
+          <Link href="/comptabilite/generateur" className="float-right ml-4 flex items-center gap-2 rounded-[40px] bg-[#eb6834] px-6 py-3 font-display text-[15px] font-black text-white shadow-[var(--shadow)] hover:opacity-90">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d="M7 3 H14 L19 8 V21 H7 Z" /><path d="M14 3 V8 H19" /><path d="M13 12 V18 M10 15 H16" /></svg>
+            Générateur de CERFA
+          </Link>
+        )}
         <h1 className={`font-display leading-none font-black ${compact ? "text-[28px]" : "text-[32px]"}`}>{canIssue ? "Suivi des Cerfa" : "Cerfa de mon antenne"}</h1>
         {!compact && (
           <p className="mt-1 text-[13.5px] text-[var(--slate)]">
