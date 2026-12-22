@@ -110,14 +110,21 @@ export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 
 type Result = { ok: true; to: string } | { ok: false; error: string; code: "not_configured" | "invalid" | "not_found" | "not_issued" | "provider" };
 
+/** Pourquoi la boîte dédiée n'est pas utilisée. Ne renvoie que des NOMS de variables, jamais leurs valeurs. */
+function cerfaBoxProblem(): string {
+  const missing = ["CERFA_SMTP_USER", "CERFA_SMTP_PASS"].filter((k) => !process.env[k]?.trim());
+  const seen = Object.keys(process.env).filter((k) => /cerfa|smtp|smpt/i.test(k)).sort();
+  return `Il manque dans Vercel : ${missing.join(" et ")}. Variables que l'appli voit : ${seen.join(", ") || "aucune"}.`;
+}
+
 /** Mail de test, sans pièce jointe : vérifie de quelle adresse partent les Cerfa. */
-export async function sendCerfaTest(to: string): Promise<{ ok: true; from: string; dedicated: boolean } | { ok: false; error: string }> {
+export async function sendCerfaTest(to: string): Promise<{ ok: true; from: string; dedicated: boolean; problem?: string } | { ok: false; error: string }> {
   if (!isEmail(to)) return { ok: false, error: "Adresse e-mail invalide." };
   if (!cerfaMailConfigured()) return { ok: false, error: "Aucune boîte d'envoi n'est réglée dans Vercel." };
   const box = cerfaBox() ?? mainBox();
   const text = "Bonjour,\n\nCeci est un message de test : les reçus fiscaux (Cerfa) Linkee partiront de cette adresse.\n\nL'équipe Linkee";
   const out = await deliver({ to: [to], subject: "Test d'envoi des Cerfa Linkee", html: esc(text).replace(/\n/g, "<br>"), text }, box);
-  return out.ok ? { ok: true, from: box?.from ?? process.env.MAIL_FROM ?? "", dedicated: !!cerfaBox() } : out;
+  return out.ok ? { ok: true, from: box?.from ?? process.env.MAIL_FROM ?? "", dedicated: !!cerfaBox(), problem: cerfaBox() ? undefined : cerfaBoxProblem() } : out;
 }
 
 /** Envoie le Cerfa PDF d'une demande émise ; enregistre le résultat dans cerfa_mails. */

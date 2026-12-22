@@ -343,12 +343,12 @@ export default function CerfaGeneratorPage() {
     setBusy(true);
     setMsg(null);
     const res = await fetch("/api/cerfa/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: testTo.trim() }) }).catch(() => null);
-    const j = res ? ((await res.json().catch(() => ({}))) as { error?: string; from?: string; dedicated?: boolean }) : {};
+    const j = res ? ((await res.json().catch(() => ({}))) as { error?: string; from?: string; dedicated?: boolean; problem?: string }) : {};
     setBusy(false);
     if (!res?.ok) return setMsg({ ok: false, text: "Mail de test non envoyé : " + (j.error ?? "réseau indisponible") });
     setMsg(j.dedicated
       ? { ok: true, text: `Mail de test envoyé à ${testTo.trim()} depuis ${j.from}.` }
-      : { ok: false, text: `Mail de test envoyé depuis ${j.from} : la boîte dédiée aux Cerfa n'est pas encore réglée dans Vercel.` });
+      : { ok: false, text: `Mail de test envoyé depuis ${j.from} : la boîte dédiée aux Cerfa n'est pas encore réglée. ${j.problem ?? ""}` });
   }
 
   function done(notice: Notice) {
