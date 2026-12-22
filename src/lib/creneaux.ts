@@ -6,7 +6,7 @@
 // weekParity absent = toutes les semaines ; "even"/"odd" = une semaine sur deux, selon la parité du numéro
 // de semaine ISO de la date (semaine 40 = paire, 41 = impaire, etc. — vérifiable sur n'importe quel calendrier).
 // passage = "aleatoire" : créneau ponctuel, jamais ajouté tout seul au planning (migration 129). Absent = systématique.
-export type Slot = { open: string; close: string; weekParity?: "even" | "odd"; passage?: "aleatoire" };
+export type Slot = { open: string; close: string; weekParity?: "even" | "odd"; passage?: "aleatoire"; ordre?: number };
 export type Creneaux = Record<string, Slot[]>;
 
 /** Numéro de semaine ISO-8601 (1-53) d'une date ISO. */

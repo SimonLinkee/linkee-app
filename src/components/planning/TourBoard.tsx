@@ -54,6 +54,8 @@ export default function TourBoard({
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [refs, setRefs] = useState<Record<number, string>>({}); // numéro de registre de chaque tournée (migration 125)
+  const [sent, setSent] = useState<Record<number, string> | null>(null); // « Ta tournée est prête » envoyées ; null = migration 130 absente
+  const [sending, setSending] = useState<number | null>(null);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -73,7 +75,9 @@ export default function TourBoard({
       .eq("source", "planning")
       .order("sort_order");
     const rq = await supabase.from("tour_records").select("tour_no,ref").eq("city_id", cityId).eq("day", iso);
+    const pq = await supabase.from("tour_published").select("number,published_at").eq("city_id", cityId).eq("day", iso);
     if (my !== seq.current) return;
+    setSent(pq.error ? null : Object.fromEntries(((pq.data ?? []) as { number: number; published_at: string }[]).map((x) => [x.number, x.published_at])));
     setRefs(Object.fromEntries(((rq.data ?? []) as { tour_no: number; ref: string }[]).map((x) => [x.tour_no, x.ref])));
     if (error) {
       setErr(error.message);
@@ -182,8 +186,8 @@ export default function TourBoard({
       setBusy(false);
       return note("Ajout impossible : " + (ins.error?.message ?? "erreur inconnue"));
     }
-    const later = dest.slice(idx);
-    const res = await Promise.all(later.map((r, i) => supabase.from("collectes").update({ sort_order: idx + 1 + i }).eq("id", r.id)));
+    const renumber = dest.map((r, i) => ({ id: r.id, from: r.sort, to: i < idx ? i : i + 1 })).filter((x) => x.from !== x.to);
+    const res = await Promise.all(renumber.map((x) => supabase.from("collectes").update({ sort_order: x.to }).eq("id", x.id)));
     setBusy(false);
     const bad = res.find((r) => r.error);
     if (bad?.error) note("Ajouté, mais l'ordre n'a pas pu être mis à jour : " + bad.error.message);
@@ -194,6 +198,16 @@ export default function TourBoard({
   async function change(tour: number, field: "vehicle" | "driver", value: string) {
     const error = await onSetTour(tour, field, value || null);
     if (error) note("Choix non enregistré : " + error);
+  }
+
+  /** « Ta tournée est prête » : à partir de là, chaque changement prévient le conducteur (migration 130). */
+  async function publish(tour: number) {
+    setSending(tour);
+    const { error } = await supabase.rpc("publish_tour", { p_city: cityId, p_day: iso, p_number: tour });
+    setSending(null);
+    if (error) return note("Non envoyé : " + error.message);
+    note(`Tournée ${tour} : le conducteur est prévenu.`);
+    await load();
   }
 
   function dropOn(to: number | null, before: string | null) {
@@ -343,13 +357,33 @@ export default function TourBoard({
                   {list.length === 0 && <div className="rounded-xl border border-dashed border-[var(--border)] px-2.5 py-3 text-center text-[12px] text-[var(--slate)]">Glisse des points ici.</div>}
                   {list.map((r, i) => card(r, i + 1, t.number, t.color))}
                 </div>
+                {sent && iso >= new Date().toLocaleDateString("en-CA") && (
+                  <div className="mt-auto border-t border-[var(--border)] pt-2 text-center">
+                    {sent[t.number] ? (
+                      <>
+                        <div className="rounded-xl bg-[var(--good-bg)] px-2 py-1.5 text-[12px] font-bold text-[var(--good)]">✓ Conducteur prévenu le {new Date(sent[t.number]).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</div>
+                        <div className="mt-1 text-[10.5px] text-[var(--slate)]">Il est averti de chaque changement.</div>
+                        {canEdit && <button type="button" disabled={sending === t.number} onClick={() => void publish(t.number)} className="text-[11.5px] font-bold text-[var(--slate)] underline disabled:opacity-50">Renvoyer</button>}
+                      </>
+                    ) : (
+                      <>
+                        {canEdit && (
+                          <button type="button" disabled={sending === t.number || !t.driverId || !list.some((r) => r.status !== "annule")} onClick={() => void publish(t.number)} className="w-full rounded-[40px] px-3 py-2 font-display text-[12.5px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-40" style={{ background: t.color }}>
+                            {sending === t.number ? "Envoi…" : "🔔 Envoyer « Ta tournée est prête »"}
+                          </button>
+                        )}
+                        <div className="mt-1 text-[10.5px] text-[var(--slate)]">{!t.driverId ? "Choisis d'abord le conducteur." : "Pas encore envoyée : aucune notification au conducteur."}</div>
+                      </>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     onSelect(t.number);
                     window.setTimeout(() => document.getElementById("tour-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
                   }}
-                  className="mt-auto rounded-[40px] border-[1.5px] px-3 py-1.5 font-display text-[12.5px] font-bold"
+                  className={`${sent && iso >= new Date().toLocaleDateString("en-CA") ? "" : "mt-auto "}rounded-[40px] border-[1.5px] px-3 py-1.5 font-display text-[12.5px] font-bold`}
                   style={sel ? { background: t.color, borderColor: t.color, color: "#fff" } : { borderColor: t.color, color: t.color }}
                 >
                   {sel ? "Itinéraire affiché ↓" : "Voir l'itinéraire"}

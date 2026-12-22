@@ -71,6 +71,9 @@ export default function PonctuelsDuJour({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cityId, iso, refreshKey]);
 
+  /** Rang du partenaire dans l'ordre de passage du jour (créneau « ordre », posé par l'import de Paris). */
+  const rankOf = (p: Partner) => slotsForDate(p.creneaux, iso)[0]?.ordre ?? null;
+
   // ponctuel ce jour-là = tous ses créneaux du jour sont ponctuels (sinon il est déjà prévu d'office)
   const points: Point[] = partners
     .flatMap((p) => {
@@ -78,7 +81,7 @@ export default function PonctuelsDuJour({
       if (!slots.length || !slots.every((s) => s.passage === "aleatoire") || present.has(p.id)) return [];
       return [{ ...p, open: slots[0].open, close: slots[slots.length - 1].close }];
     })
-    .sort((a, b) => a.open.localeCompare(b.open) || a.close.localeCompare(b.close) || a.name.localeCompare(b.name, "fr"));
+    .sort((a, b) => a.open.localeCompare(b.open) || a.close.localeCompare(b.close) || (rankOf(a) ?? 999) - (rankOf(b) ?? 999) || a.name.localeCompare(b.name, "fr"));
   const todo = points.filter((p) => !aside.has(p.id));
   const dropped = points.filter((p) => aside.has(p.id));
 
@@ -98,13 +101,27 @@ export default function PonctuelsDuJour({
   async function place(p: Point) {
     const tour = tours.length ? (chosen[p.id] ?? preferredTour(tours, p.vehicule)?.number ?? tours[0].number) : null;
     setBusy(p.id);
-    const last = await supabase.from("collectes").select("sort_order").eq("city_id", cityId).eq("scheduled_date", iso).eq("source", "planning").order("sort_order", { ascending: false }).limit(1);
+    // les arrêts déjà là (de la même tournée), dans leur ordre : le point s'insère avant le premier qui vient après lui
+    let q = supabase.from("collectes").select("id,partner_id,sort_order").eq("city_id", cityId).eq("scheduled_date", iso).eq("source", "planning");
+    if (tour) q = q.eq("tour_no", tour);
+    const cur = await q.order("sort_order");
+    const list = (cur.data ?? []) as { id: string; partner_id: string | null; sort_order: number | null }[];
+    const mine = rankOf(p);
+    let at = mine === null ? -1 : list.findIndex((x) => {
+      const other = partners.find((o) => o.id === x.partner_id);
+      const r = other ? rankOf(other) : null;
+      return r !== null && r > mine;
+    });
+    if (at < 0) at = list.length;
     const res = await supabase.from("collectes").insert({
-      city_id: cityId, kind: "partner", partner_id: p.id, scheduled_date: iso, status: "todo",
-      sort_order: ((last.data?.[0] as { sort_order: number | null } | undefined)?.sort_order ?? -1) + 1,
+      city_id: cityId, kind: "partner", partner_id: p.id, scheduled_date: iso, status: "todo", sort_order: at,
       duration_min: Number(p.duree) > 0 ? Number(p.duree) : 10,
       ...(tour ? { tour_no: tour } : {}),
     });
+    if (!res.error) {
+      const renumber = list.map((x, i) => ({ id: x.id, from: x.sort_order, to: i < at ? i : i + 1 })).filter((x) => x.from !== x.to);
+      await Promise.all(renumber.map((x) => supabase.from("collectes").update({ sort_order: x.to }).eq("id", x.id)));
+    }
     setBusy("");
     if (res.error) return setErr("Ajout impossible : " + res.error.message);
     await load();

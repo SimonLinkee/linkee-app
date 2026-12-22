@@ -279,15 +279,27 @@ end $$;
 -- la notification dit qui a vraiment saisi le don
 create or replace function public.trg_notify_declaration() returns trigger
   language plpgsql security definer set search_path = public as $$
-declare v_name text; u uuid; v_kg numeric;
+declare v_name text; u uuid; v_kg numeric; v_body text; v_title text; c public.collectes%rowtype;
 begin
   select name into v_name from public.partners where id = new.partner_id;
   select coalesce(sum((i->>'kg')::numeric), 0) into v_kg from jsonb_array_elements(new.items) i;
-  for u in select * from public.admin_recipients(new.city_id) loop
-    perform public.notify(u, new.city_id, 'request', case when new.declared_by is null then 'Don déclaré par un partenaire' else 'Don saisi par un SuperCoordo' end,
-      coalesce(v_name, 'Un partenaire') || case when v_kg > 0 then ' — ' || round(v_kg, 1) || ' kg déclarés' else ' — fichier joint' end,
-      '/planning', 'declaration:' || new.id);
+  v_title := case when to_jsonb(new)->>'declared_by' is null then 'Don déclaré par un partenaire' else 'Don saisi par un SuperCoordo' end;
+  v_body := coalesce(v_name, 'Un partenaire')
+    || case when v_kg > 0 then ' — ' || round(v_kg, 1) || ' kg déclarés' else ' — fichier joint' end
+    || case when new.value is not null and new.value > 0 then ' · valeur ' || round(new.value, 2) || ' €' else '' end;
+  for u in select * from public.planning_recipients(new.city_id) loop
+    perform public.notify(u, new.city_id, 'request', v_title, v_body, '/planning', 'declaration:' || new.id);
   end loop;
+  select * into c from public.collectes where id = new.collecte_id;
+  if found and c.status = 'todo' and c.scheduled_date >= (now() at time zone 'Europe/Paris')::date then
+    for u in select * from public.tour_drivers(c.city_id, c.scheduled_date, c.tour_no) loop
+      perform public.notify(u, c.city_id, 'request', v_title, v_body, '/journee', 'declaration:' || new.id);
+    end loop;
+  end if;
+  return null;
+exception when others then
+  -- une notification ratée ne doit jamais empêcher d'enregistrer
+  raise warning 'trg_notify_declaration : %', sqlerrm;
   return null;
 end $$;
 
