@@ -9,7 +9,7 @@ import { driverFor } from "@/lib/tournees";
 // On glisse un point sur une tournée, d'une tournée à l'autre, vers le haut ou le bas pour l'ordre, ou de nouveau dans « Points du jour ».
 // Cette zone ne calcule ni horaires ni itinéraire : le détail d'une tournée (horaires, carte, statuts) reste dans le Planning, en dessous.
 
-export type BoardVehicle = { id: string; name: string; plate: string | null; assigned_to: string | null };
+export type BoardVehicle = { id: string; name: string; plate: string | null; assigned_to: string | null; color: string; icon: string; cubage: number | null };
 export type BoardPlace = { key: string; kind: "partner" | "dropoff"; name: string; cat: string; partnerId: string | null; beneficiaryId: string | null; creneaux?: Creneaux; duration?: number };
 
 type Row = { id: string; kind: string; name: string; cat: string; status: string; vehicleId: string | null; sort: number; partnerId: string | null; beneficiaryId: string | null; slots: string };
@@ -213,7 +213,7 @@ export default function VehicleBoard({
     if (over !== key) setOver(key);
   };
 
-  const card = (r: Row, n: number | null, vehicleId: string | null) => (
+  const card = (r: Row, n: number | null, vehicleId: string | null, color?: string) => (
     <div
       key={r.id}
       draggable={canEdit}
@@ -227,7 +227,7 @@ export default function VehicleBoard({
       }}
       className={`flex items-start gap-2 rounded-xl border-[1.5px] bg-[var(--card)] px-2.5 py-2 ${canEdit ? "cursor-grab" : ""} ${over === "c:" + r.id ? "-translate-y-0.5 border-[var(--turquoise)]" : "border-[var(--border)]"} ${r.status === "annule" ? "opacity-55" : ""}`}
     >
-      {n !== null && <span className="mt-0.5 flex h-[20px] w-[20px] flex-none items-center justify-center rounded-full bg-[var(--track)] font-display text-[11px] font-extrabold text-[var(--navy)]">{n}</span>}
+      {n !== null && <span className="mt-0.5 flex h-[20px] w-[20px] flex-none items-center justify-center rounded-full font-display text-[11px] font-extrabold text-white" style={{ background: color }}>{n}</span>}
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-[13px] leading-tight font-bold text-[var(--navy)] ${r.status === "annule" ? "line-through" : ""}`}>{r.name}</span>
         <span className="mt-0.5 flex flex-wrap items-center gap-1">
@@ -306,14 +306,16 @@ export default function VehicleBoard({
                   e.preventDefault();
                   dropOn(v.id, null);
                 }}
-                className={`flex min-w-0 flex-col gap-2 rounded-2xl border-[1.5px] p-2.5 ${over === "v:" + v.id ? "border-[var(--turquoise)] bg-[var(--input-bg)]" : sel ? "border-[var(--navy-deep)] bg-[var(--card)]" : "border-[var(--border)] bg-[var(--card)]"}`}
+                className={`flex min-w-0 flex-col gap-2 rounded-2xl border-2 p-2.5 ${over === "v:" + v.id ? "bg-[var(--input-bg)]" : "bg-[var(--card)]"}`}
+                style={{ borderColor: over === "v:" + v.id ? "var(--turquoise)" : v.color, boxShadow: sel ? `0 0 0 3px ${v.color}55` : undefined }}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate font-display text-[15px] font-extrabold text-[var(--navy)]" title={v.name}>{v.name}</span>
-                    <span className="flex-none rounded-[40px] bg-[var(--track)] px-2 py-px text-[10.5px] font-bold text-[var(--slate)]">{list.length} arrêt{list.length > 1 ? "s" : ""}</span>
-                  </div>
-                  {v.plate && <div className="text-[11px] text-[var(--slate)]">{v.plate}</div>}
+                <div className="-mx-2.5 -mt-2.5 flex items-center gap-2 rounded-t-[13px] px-2.5 py-2 text-white" style={{ background: v.color }}>
+                  <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-white text-[24px] leading-none" aria-hidden>{v.icon}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-display text-[15px] font-extrabold" title={v.name}>{v.name}</span>
+                    <span className="block truncate text-[11px] font-semibold opacity-90">{[v.cubage ? `${v.cubage} m³` : null, v.plate].filter(Boolean).join(" · ")}</span>
+                  </span>
+                  <span className="flex-none rounded-[40px] bg-white/25 px-2 py-px text-[10.5px] font-bold">{list.length} arrêt{list.length > 1 ? "s" : ""}</span>
                 </div>
                 <select
                   value={driver}
@@ -331,7 +333,7 @@ export default function VehicleBoard({
                 </select>
                 <div className="flex min-h-[40px] flex-col gap-2">
                   {list.length === 0 && <div className="rounded-xl border border-dashed border-[var(--border)] px-2.5 py-3 text-center text-[12px] text-[var(--slate)]">Glisse des points ici.</div>}
-                  {list.map((r, i) => card(r, i + 1, v.id))}
+                  {list.map((r, i) => card(r, i + 1, v.id, v.color))}
                 </div>
                 <button
                   type="button"
@@ -339,7 +341,8 @@ export default function VehicleBoard({
                     onSelect(v.id);
                     window.setTimeout(() => document.getElementById("tour-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
                   }}
-                  className={`mt-auto rounded-[40px] px-3 py-1.5 font-display text-[12.5px] font-bold ${sel ? "bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "border-[1.5px] border-[var(--navy)] text-[var(--navy)]"}`}
+                  className="mt-auto rounded-[40px] border-[1.5px] px-3 py-1.5 font-display text-[12.5px] font-bold"
+                  style={sel ? { background: v.color, borderColor: v.color, color: "#fff" } : { borderColor: v.color, color: v.color }}
                 >
                   {sel ? "Itinéraire affiché ↓" : "Voir l'itinéraire"}
                 </button>

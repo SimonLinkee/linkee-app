@@ -10,7 +10,9 @@ import { useCity } from "@/components/admin/CityContext";
 import { PassageBadges, type Passage } from "@/components/PassageIcons";
 import AdminStopModal from "@/components/planning/AdminStopModal";
 import dynamic from "next/dynamic";
-import type { MapPoint } from "@/components/RouteMap";
+import type { MapPath, MapPoint } from "@/components/RouteMap";
+import { useTourMap } from "@/components/planning/useTourMap";
+import { NO_TOUR_COLOR, tourColor, vehicleIcon } from "@/lib/tourStyle";
 import { formatCreneaux, slotsForDate, type Creneaux } from "@/lib/creneaux";
 import { canPlan } from "@/lib/roles";
 import DayLinks from "@/components/planning/DayLinks";
@@ -70,7 +72,7 @@ type DbCollecte = {
   partners: DbRel | DbRel[] | null;
   beneficiaries: DbRel | DbRel[] | null;
 };
-type WeekLine = { date: string; time: string | null; name: string; status: string };
+type WeekLine = { date: string; time: string | null; name: string; status: string; vehicleId: string | null };
 type PartnerReq = {
   id: string;
   partner_id: string;
@@ -300,7 +302,8 @@ export default function PlanningPage() {
   const [places, setPlaces] = useState<Place[]>([depotPlace(stockAddress)]);
   // Plusieurs véhicules (migration 120) : actif seulement si la ville a au moins 2 véhicules « En service » dans Flotte ET que la migration est passée.
   // Dans ce mode, la tournée détaillée (horaires, carte, statuts) est celle du véhicule choisi ; les autres arrêts sont dans le tableau « Tournées du jour ».
-  const [fleet, setFleet] = useState<{ id: string; name: string; plate: string | null; assigned_to: string | null }[] | null>(null);
+  const [fleet, setFleet] = useState<{ id: string; name: string; plate: string | null; assigned_to: string | null; color: string; icon: string; cubage: number | null }[] | null>(null);
+  const [mapAll, setMapAll] = useState(true); // carte : toutes les tournées, ou seulement celle choisie
   const [multiOk, setMultiOk] = useState(false);
   const [tourId, setTourId] = useState<string | null>(null);
   const [boardKey, setBoardKey] = useState(0);
@@ -310,10 +313,11 @@ export default function PlanningPage() {
     if (!cityId) return;
     let live = true;
     (async () => {
-      const vq = await supabase.from("vehicles").select("id,name,plate,assigned_to,statut:fiche->>statut").eq("city_id", cityId).order("created_at");
-      const list = ((vq.data ?? []) as unknown as { id: string; name: string; plate: string | null; assigned_to: string | null; statut: string | null }[])
+      const vq = await supabase.from("vehicles").select("id,name,plate,assigned_to,statut:fiche->>statut,type:fiche->>type,cubage:fiche->cubage").eq("city_id", cityId).order("created_at");
+      const list = ((vq.data ?? []) as unknown as { id: string; name: string; plate: string | null; assigned_to: string | null; statut: string | null; type: string | null; cubage: number | string | null }[])
+        .map((v, i) => ({ ...v, color: tourColor(i), cubage: Number(v.cubage) || null })) // couleur attribuée avant le filtre : stable
         .filter((v) => (v.statut ?? "En service") === "En service")
-        .map((v) => ({ id: v.id, name: v.name, plate: v.plate, assigned_to: v.assigned_to }));
+        .map((v) => ({ id: v.id, name: v.name, plate: v.plate, assigned_to: v.assigned_to, color: v.color, cubage: v.cubage, icon: vehicleIcon(v.type, v.cubage) }));
       const probe = list.length >= 2 ? await supabase.from("collectes").select("vehicle_id").limit(1) : null; // la colonne existe-t-elle ? (migration 120)
       if (!live) return;
       setMultiOk(list.length >= 2 && !!probe && !probe.error);
@@ -335,6 +339,8 @@ export default function PlanningPage() {
   // date à laquelle appartiennent les arrêts chargés : au changement de jour, `stops` contient encore ceux du jour
   // précédent le temps du chargement — l'ajout automatique et l'enregistrement attendent donc que les deux coïncident
   const [stopsIso, setStopsIso] = useState<string | null>(null);
+  const [stopsTour, setStopsTour] = useState<string | null>(null); // tournée à laquelle appartiennent les arrêts chargés
+  const dayLoad = useRef(0);
   const isoRef = useRef<string | null>(null); // jour réellement affiché, pour ignorer les réponses arrivées trop tard
   const [loadingDay, setLoadingDay] = useState(true);
   const [geo, setGeo] = useState<Record<string, LatLng>>({});
@@ -512,17 +518,19 @@ export default function PlanningPage() {
   /* ---------- load the selected day (+ its checklist override + the week) ---------- */
   async function loadDay() {
     const forIso = iso;
+    const my = ++dayLoad.current;
     setLoadingDay(true);
     setStopsIso(null);
     dirty.current = false;
     let dayQuery = supabase.from("collectes").select(SELECT_DAY).eq("city_id", cityId ?? "").eq("scheduled_date", forIso).eq("source", "planning");
     if (multi && tourId) dayQuery = dayQuery.eq("vehicle_id", tourId); // plusieurs véhicules : la tournée détaillée est celle du véhicule choisi
     const { data, error } = await dayQuery.order("sort_order");
-    if (isoRef.current !== forIso) return; // on a changé de jour entre-temps : ce chargement n'est plus le bon
+    if (isoRef.current !== forIso || my !== dayLoad.current) return; // on a changé de jour ou de tournée entre-temps : ce chargement n'est plus le bon
     if (error) fail("Chargement impossible", error.message);
     const list = ((data ?? []) as unknown as DbCollecte[]).map((r) => rowToStop(r, stockAddress));
     setStops(list);
     setStopsIso(forIso);
+    setStopsTour(tourId);
     void loadTeamNotes(forIso);
     void loadDeclarations(list.map((x) => x.id), forIso);
     void loadTeamFiles(forIso);
@@ -787,21 +795,26 @@ export default function PlanningPage() {
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     const sunday = new Date(monday);
     sunday.setDate(monday.getDate() + 6);
-    const { data } = await supabase
+    const week = (cols: string) => supabase
       .from("collectes")
-      .select("scheduled_date,scheduled_time,status,label,sort_order,partners(name),beneficiaries(name)")
+      .select(cols)
       .eq("city_id", cityId ?? "")
       .eq("source", "planning")
       .gte("scheduled_date", isoDate(monday))
       .lte("scheduled_date", isoDate(sunday))
       .order("scheduled_date")
       .order("sort_order");
+    const cols = "scheduled_date,scheduled_time,status,label,sort_order,partners(name),beneficiaries(name)";
+    let res = await week(cols + ",vehicle_id");
+    if (res.error) res = await week(cols); // avant la migration 120
+    const data = res.data;
     setWeekLines(
-      ((data ?? []) as unknown as { scheduled_date: string; scheduled_time: string | null; status: string; label: string | null; partners: { name: string } | { name: string }[] | null; beneficiaries: { name: string } | { name: string }[] | null }[]).map((r) => ({
+      ((data ?? []) as unknown as { scheduled_date: string; scheduled_time: string | null; status: string; label: string | null; vehicle_id?: string | null; partners: { name: string } | { name: string }[] | null; beneficiaries: { name: string } | { name: string }[] | null }[]).map((r) => ({
         date: r.scheduled_date,
         time: r.scheduled_time ? r.scheduled_time.slice(0, 5) : null,
         name: one(r.partners)?.name ?? one(r.beneficiaries)?.name ?? r.label ?? "Point",
         status: r.status,
+        vehicleId: r.vehicle_id ?? null,
       })),
     );
   }
@@ -1123,6 +1136,40 @@ export default function PlanningPage() {
   });
   const unlocated = activeStops.filter((s) => !(s.kind === "mission" && !s.address) && !geo[s.address]).length;
 
+  /* ---------- plusieurs véhicules : la carte prend la couleur des tournées, et peut les montrer toutes ---------- */
+  const showAll = multi && mapAll;
+  const tourLayers = useTourMap(supabase, { enabled: showAll, cityId, iso, refreshKey: boardKey, depot: depotGeo, stockAddress, dumpAddress: DECHETTERIE_ADDRESS, skip: tourId });
+  if (tourVehicle) {
+    for (const p of mapPoints) {
+      if (typeof p.num !== "number") continue;
+      p.color = tourVehicle.color;
+      p.square = sched.stops[p.num - 1]?.kind === "dropoff";
+    }
+  }
+  const liveTour = stopsIso === iso && stopsTour === tourId; // la tournée choisie est affichée d'après ce qui est à l'écran
+  const allPoints: MapPoint[] = [];
+  const allPaths: MapPath[] = [];
+  if (showAll) {
+    if (mapPoints[0]?.num === "home") allPoints.push(mapPoints[0]);
+    for (const v of fleet ?? []) {
+      const tip = (time: string | null | undefined) => `${v.icon} ${v.name}${time ? ` · ${time}` : ""}`;
+      if (v.id === tourId && liveTour) {
+        const own = mapPoints.filter((p) => p.num !== "home");
+        allPoints.push(...own.map((p) => ({ ...p, time: tip(p.time) })));
+        if (own.length && depotGeo) allPaths.push({ color: v.color, path: activeRoute?.geometry ?? [depotGeo, ...own, depotGeo].map((p) => [p.lat, p.lng] as [number, number]) });
+      } else {
+        const layer = tourLayers.find((l) => l.vehicleId === v.id);
+        if (!layer) continue;
+        allPoints.push(...layer.points.map((p) => ({ lat: p.lat, lng: p.lng, label: p.name, color: v.color, num: p.num, time: tip(p.time), square: p.drop })));
+        allPaths.push({ color: v.color, path: layer.path });
+      }
+    }
+    for (const layer of tourLayers) {
+      if (layer.vehicleId && fleet?.some((v) => v.id === layer.vehicleId)) continue;
+      allPoints.push(...layer.points.map((p) => ({ lat: p.lat, lng: p.lng, label: p.name, color: NO_TOUR_COLOR, num: "?" as const, time: "Sans véhicule", square: p.drop })));
+    }
+  }
+
   const weekDays = (() => {
     const monday = new Date(currentDate);
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
@@ -1138,7 +1185,7 @@ export default function PlanningPage() {
       <div className="mb-[18px] flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-[32px] leading-none font-black">Mode Planning</h1>
-          <p className="text-[13.5px] text-[var(--slate)]">Glissez-déposez pour réorganiser la tournée d&apos;Akram — les horaires et indicateurs se recalculent en direct.</p>
+          <p className="text-[13.5px] text-[var(--slate)]">{multi ? "Une couleur par tournée. Glissez-déposez pour répartir et réorganiser les points — les horaires se recalculent en direct." : "Glissez-déposez pour réorganiser la tournée d'Akram — les horaires et indicateurs se recalculent en direct."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3.5">
           <div className="flex rounded-[40px] border border-[var(--border)] bg-[var(--card)] p-[3px] shadow-[var(--shadow)]">
@@ -1253,7 +1300,10 @@ export default function PlanningPage() {
               canEdit={!ro}
               fleet={fleet}
               selectedId={tourId}
-              onSelect={setTourId}
+              onSelect={(id) => {
+                setTourId(id);
+                setMapAll(false);
+              }}
               refreshKey={boardKey}
               places={places
                 .filter((p) => (p.kind === "partner" && !p.citizen) || p.kind === "dropoff")
@@ -1425,10 +1475,39 @@ export default function PlanningPage() {
             </div>
           )}
 
-          <div className="mb-[18px] rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-[18px] shadow-[var(--shadow)]">
-            <h3 id="tour-detail" className="mb-0.5 scroll-mt-4 font-display text-base font-extrabold">Itinéraire du jour{tourVehicle ? ` — ${tourVehicle.name}` : ""}</h3>
+          <div className="mb-[18px] rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-[18px] shadow-[var(--shadow)]" style={tourVehicle && !showAll ? { borderTop: `6px solid ${tourVehicle.color}` } : undefined}>
+            <h3 id="tour-detail" className="mb-0.5 scroll-mt-4 font-display text-base font-extrabold">{showAll ? "Carte des tournées du jour" : `Itinéraire du jour${tourVehicle ? ` — ${tourVehicle.icon} ${tourVehicle.name}` : ""}`}</h3>
+            {multi && fleet && (
+              <div className="my-2 flex flex-wrap gap-2" role="group" aria-label="Tournées affichées sur la carte">
+                <button type="button" aria-pressed={showAll} onClick={() => setMapAll(true)} className={`rounded-[40px] border-2 border-[var(--navy)] px-3.5 py-1.5 font-display text-[12.5px] font-bold ${showAll ? "bg-[var(--navy-deep)] text-[var(--panel-fg)]" : "text-[var(--navy)]"}`}>
+                  Toutes les tournées
+                </button>
+                {fleet.map((v) => {
+                  const on = !showAll && v.id === tourId;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => {
+                        setTourId(v.id);
+                        setMapAll(false);
+                      }}
+                      className="flex items-center gap-1.5 rounded-[40px] border-2 px-3.5 py-1.5 font-display text-[12.5px] font-bold"
+                      style={on ? { background: v.color, borderColor: v.color, color: "#fff" } : { borderColor: v.color, color: v.color }}
+                    >
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ background: on ? "#fff" : v.color }} />
+                      <span aria-hidden>{v.icon}</span>
+                      {v.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <p className="mb-2.5 text-[11.5px] text-[var(--slate)] italic">
-              {activeRoute
+              {showAll
+                ? `Chaque tournée a sa couleur.${tourVehicle ? ` La liste et les horaires ci-dessous sont ceux de « ${tourVehicle.name} » : clique sur une tournée pour changer.` : ""}`
+                : activeRoute
                 ? `Itinéraire routier réel (${activeRoute.provider === "ors" ? "OpenRouteService" : "OSRM"} · fond OpenStreetMap), retour au dépôt inclus. Temps de trajet majorés de 15 % pour la circulation.`
                 : routeError
                   ? `Calcul routier indisponible (${routeError}) — temps estimés à vol d'oiseau en attendant.`
@@ -1436,9 +1515,11 @@ export default function PlanningPage() {
                     ? `Géolocalisation des adresses en cours… (${unlocated} adresse(s) à trouver — vérifie qu'elles sont complètes dans fiche partenaire).`
                     : "Calcul de l'itinéraire routier en cours…"}
             </p>
-            {mapPoints.length > 1 ? <RouteMap points={mapPoints} line={activeRoute?.geometry ?? []} /> : <div className="flex h-[200px] items-center justify-center rounded-xl bg-[var(--input-bg)] text-[12.5px] text-[var(--slate)]">Ajoute des points à la tournée pour voir la carte.</div>}
+            {(showAll ? allPoints : mapPoints).length > 1 ? <RouteMap points={showAll ? allPoints : mapPoints} line={activeRoute?.geometry ?? []} paths={showAll ? allPaths : tourVehicle ? [{ color: tourVehicle.color, path: activeRoute?.geometry ?? mapPoints.map((p) => [p.lat, p.lng] as [number, number]) }] : undefined} height={showAll ? 440 : 340} /> : <div className="flex h-[200px] items-center justify-center rounded-xl bg-[var(--input-bg)] text-[12.5px] text-[var(--slate)]">Ajoute des points à la tournée pour voir la carte.</div>}
             <div className="mt-2.5 flex flex-wrap gap-x-[18px] gap-y-2.5 border-t border-[var(--border)] pt-2.5">
-              {[
+              {multi ? (
+                <span className="text-[11px] font-semibold text-[var(--slate)]">⌂ Départ dépôt · numéro = ordre dans la tournée · carré = dépose à une association{showAll ? " · gris = sans véhicule" : ""}</span>
+              ) : [
                 ["var(--turquoise)", "Départ dépôt"],
                 ["var(--navy-deep)", "Collecte partenaire"],
                 ["var(--stock-accent)", "Stock"],
@@ -1552,7 +1633,7 @@ export default function PlanningPage() {
                         <circle cx="15" cy="18" r="1.6" />
                       </svg>
                     </span>
-                    <span className="flex h-[26px] w-[26px] flex-none items-center justify-center rounded-full bg-[var(--track)] font-display text-xs font-extrabold text-[var(--navy)]">{i + 1}</span>
+                    <span className="flex h-[26px] w-[26px] flex-none items-center justify-center rounded-full bg-[var(--track)] font-display text-xs font-extrabold text-[var(--navy)]" style={tourVehicle ? { background: tourVehicle.color, color: "#fff" } : undefined}>{i + 1}</span>
                     <span className={`w-[110px] flex-none leading-tight ${cancelled ? "opacity-60" : ""}`}>
                       <span className="block text-[9.5px] font-bold tracking-[0.05em] text-[var(--slate)] uppercase">{s.kind === "dropoff" ? "Dépose" : s.kind === "stock" ? (s.stockIn ? "Dépose stock" : "Prise stock") : s.kind === "pause" ? "Pause" : s.kind === "dechetterie" ? "Déchetterie" : s.kind === "mission" ? "Mission" : "Collecte"}</span>
                       {!cancelled && !ro && s.arrivalMin !== undefined ? (
@@ -2036,12 +2117,23 @@ export default function PlanningPage() {
                   {lines.length === 0 ? (
                     <p className="text-[12.5px] text-[var(--slate)]">Rien de planifié.</p>
                   ) : (
-                    lines.map((l, i) => (
-                      <div key={i} className="flex justify-between gap-2.5 border-b border-[var(--border)] py-1.5 text-[12.5px] last:border-none">
-                        <span className="flex-none font-bold text-[var(--slate)]">{l.status === "annule" ? "Annulé" : (l.time ?? "—")}</span>
-                        <span className="truncate text-right font-semibold text-[var(--navy)]">{l.name}</span>
-                      </div>
-                    ))
+                    // une seule tournée : la liste telle quelle ; plusieurs : un bloc coloré par véhicule
+                    (multi && fleet ? [...fleet, null] : [null]).map((v) => {
+                      const own = !multi || !fleet ? lines : lines.filter((l) => (v ? l.vehicleId === v.id : !fleet.some((x) => x.id === l.vehicleId)));
+                      if (!own.length) return null;
+                      const color = v?.color ?? NO_TOUR_COLOR;
+                      return (
+                        <div key={v?.id ?? "none"} className={multi ? "mb-2 border-l-4 pl-2 last:mb-0" : ""} style={multi ? { borderColor: color } : undefined}>
+                          {multi && <div className="text-[12px] font-extrabold" style={{ color }}>{v ? `${v.icon} ${v.name}` : "Sans véhicule"}</div>}
+                          {own.map((l, i) => (
+                            <div key={i} className="flex justify-between gap-2.5 border-b border-[var(--border)] py-1.5 text-[12.5px] last:border-none">
+                              <span className="flex-none font-bold text-[var(--slate)]">{l.status === "annule" ? "Annulé" : (l.time ?? "—")}</span>
+                              <span className="truncate text-right font-semibold text-[var(--navy)]">{l.name}</span>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               );
