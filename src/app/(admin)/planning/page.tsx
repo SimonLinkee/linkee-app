@@ -10,6 +10,7 @@ import { useCity } from "@/components/admin/CityContext";
 import { PassageBadges, type Passage } from "@/components/PassageIcons";
 import AdminStopModal from "@/components/planning/AdminStopModal";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import type { MapPath, MapPoint } from "@/components/RouteMap";
 import { useTourMap } from "@/components/planning/useTourMap";
 import { NO_TOUR_COLOR, tourColor } from "@/lib/tourStyle";
@@ -1188,6 +1189,11 @@ export default function PlanningPage() {
           <p className="text-[13.5px] text-[var(--slate)]">{multi ? "Une couleur par tournée. Glissez-déposez pour répartir et réorganiser les points — les horaires se recalculent en direct." : "Glissez-déposez pour réorganiser la tournée d'Akram — les horaires et indicateurs se recalculent en direct."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3.5">
+          {multi && (
+            <Link href="/planning/registre" className="rounded-[40px] border-[1.5px] border-[var(--navy)] px-4 py-2 font-display text-[13px] font-bold text-[var(--navy)]">
+              Registre des tournées
+            </Link>
+          )}
           <div className="flex rounded-[40px] border border-[var(--border)] bg-[var(--card)] p-[3px] shadow-[var(--shadow)]">
             {(["jour", "semaine"] as const).map((v) => (
               <button

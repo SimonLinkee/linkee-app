@@ -918,6 +918,18 @@ export default function JourneePage() {
   })();
   const [dayIso, setDayIso] = useState(todayIso);
   const iso = dayIso;
+  const [myRef, setMyRef] = useState<{ key: string; ref: string } | null>(null); // numéro de registre de sa tournée
+  const refKey = `${cityId}|${iso}|${myTourNo}`;
+  useEffect(() => {
+    if (!cityId || !myTourNo) return;
+    let live = true;
+    void supabase.from("tour_records").select("ref").eq("city_id", cityId).eq("day", iso).eq("tour_no", myTourNo).maybeSingle().then(({ data }) => {
+      if (live && data) setMyRef({ key: `${cityId}|${iso}|${myTourNo}`, ref: (data as { ref: string }).ref });
+    });
+    return () => {
+      live = false;
+    };
+  }, [supabase, cityId, iso, myTourNo]);
   const isPast = iso < todayIso; // jour passé : on peut saisir les arrêts sans « démarrer la journée »
   const isFuture = iso > todayIso; // jour à venir : on voit la tournée prévue, sans rien pouvoir saisir
   const today = new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
@@ -1810,6 +1822,7 @@ export default function JourneePage() {
             myTour ? (
               <div className="mb-[14px] rounded-2xl px-4 py-3 text-[15px] font-bold text-white" style={{ background: tourColor(myTourNo ?? 1) }}>
                 Ta tournée : {myTour}
+                {myRef?.key === refKey && <span className="mt-0.5 block text-[11.5px] font-semibold opacity-90">N° {myRef.ref}</span>}
               </div>
             ) : (
               <div className="mb-[14px] rounded-2xl border-[1.5px] border-[var(--warn)] bg-[var(--warn-bg)] px-4 py-3 text-[13px] font-semibold text-[var(--warn)]">

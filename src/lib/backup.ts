@@ -8,6 +8,8 @@ export const BACKUP_TABLES = [
   "collectes", "collecte_items", "exceptional_requests", "checklist_templates", "checklist_overrides",
   "day_sessions", "stock_items", "stock_movements", "documents", "audit_log", "cerfa_requests", "cerfa_request_documents", "remontees", "remontee_messages",
 ];
+// tables de migrations récentes : absentes tant que la migration n'est pas passée, la sauvegarde ne doit pas s'arrêter pour ça
+const OPTIONAL_TABLES = ["day_tours", "tour_records", "tour_record_counters"];
 
 const KEEP_DAYS = 30;
 const AUDIT_KEEP_DAYS = 400;
@@ -72,6 +74,14 @@ export async function runBackup(admin: SupabaseClient) {
   for (const t of BACKUP_TABLES) {
     tables[t] = await fetchAll(admin, t);
     counts[t] = tables[t].length;
+  }
+  for (const t of OPTIONAL_TABLES) {
+    try {
+      tables[t] = await fetchAll(admin, t);
+      counts[t] = tables[t].length;
+    } catch (e) {
+      if (!/could not find the table|does not exist/i.test((e as Error).message)) throw e;
+    }
   }
   const now = new Date();
   const name = `linkee-${now.toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;

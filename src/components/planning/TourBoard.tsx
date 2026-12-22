@@ -53,6 +53,7 @@ export default function TourBoard({
   places: BoardPlace[];
 }) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [refs, setRefs] = useState<Record<number, string>>({}); // numéro de registre de chaque tournée (migration 125)
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -71,7 +72,9 @@ export default function TourBoard({
       .eq("scheduled_date", iso)
       .eq("source", "planning")
       .order("sort_order");
+    const rq = await supabase.from("tour_records").select("tour_no,ref").eq("city_id", cityId).eq("day", iso);
     if (my !== seq.current) return;
+    setRefs(Object.fromEntries(((rq.data ?? []) as { tour_no: number; ref: string }[]).map((x) => [x.tour_no, x.ref])));
     if (error) {
       setErr(error.message);
       setLoading(false);
@@ -311,6 +314,7 @@ export default function TourBoard({
                   <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-white text-[24px] leading-none" aria-hidden>{v?.icon ?? "❔"}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-display text-[16px] font-extrabold">Tournée {t.number}</span>
+                    {refs[t.number] && <span className="block truncate text-[10.5px] font-bold tracking-wide opacity-90">N° {refs[t.number]}</span>}
                     <span className="block truncate text-[11px] font-semibold opacity-90">{v ? [v.name, v.cubage ? `${v.cubage} m³` : null].filter(Boolean).join(" · ") : "Véhicule à choisir"}</span>
                   </span>
                   <span className="flex-none rounded-[40px] bg-white/25 px-2 py-px text-[10.5px] font-bold">{list.length} arrêt{list.length > 1 ? "s" : ""}</span>
