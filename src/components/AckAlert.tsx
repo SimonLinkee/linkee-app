@@ -26,9 +26,14 @@ export default function AckAlert() {
     let live = true;
     async function check() {
       void supabase.rpc("run_link_reminders"); // relances des Links (migration 104) : sans effet s'il n'y a rien à envoyer
+      // seulement MES notifications : la base laisse aussi l'expéditeur relire celles qu'il a envoyées aux autres
+      const { data: s } = await supabase.auth.getSession();
+      const uid = s.session?.user.id;
+      if (!uid) return;
       const { data, error } = await supabase
         .from("notifications")
         .select("id,type,title,body,link,created_at")
+        .eq("user_id", uid)
         .eq("ack_required", true)
         .is("ack_at", null)
         .order("created_at", { ascending: true })

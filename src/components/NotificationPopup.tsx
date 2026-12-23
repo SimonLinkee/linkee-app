@@ -18,10 +18,15 @@ export default function NotificationPopup() {
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let live = true;
     async function check() {
+      // seulement MES notifications : la base laisse aussi l'expéditeur relire celles qu'il a envoyées aux autres
+      const { data: s } = await supabase.auth.getSession();
+      const uid = s.session?.user.id;
+      if (!uid) return;
       const since = new Date(Date.now() - 14 * 86400000).toISOString();
       const { data } = await supabase
         .from("notifications")
         .select("id,type,title,body,link,created_at")
+        .eq("user_id", uid)
         .is("read_at", null)
         .in("type", ["message", "mission"])
         .gte("created_at", since)

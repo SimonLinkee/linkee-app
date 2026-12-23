@@ -30,7 +30,11 @@ export default function NotificationBell({ dark = false, align = "left", size = 
   const box = useRef<HTMLDivElement>(null);
 
   async function load() {
-    const { data } = await supabase.from("notifications").select("id,type,title,body,link,created_at,read_at").order("created_at", { ascending: false }).limit(20);
+    // seulement MES notifications : la base laisse aussi l'expéditeur relire celles qu'il a envoyées aux autres
+    const { data: s } = await supabase.auth.getSession();
+    const uid = s.session?.user.id;
+    if (!uid) return;
+    const { data } = await supabase.from("notifications").select("id,type,title,body,link,created_at,read_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(20);
     setItems((data ?? []) as Notif[]);
   }
 
