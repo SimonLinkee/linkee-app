@@ -16,6 +16,7 @@ import { donDays, type DonDay } from "@/lib/cerfaCollectes";
 import { STAT_SELECT, SUBCAT_SELECT, subMap, type StatRow, type SubCat } from "@/lib/stats";
 import { normalizeSubs } from "@/lib/valeursAConfirmer";
 import CerfaReceiptActions, { type Notice } from "@/components/admin/CerfaReceiptActions";
+import { CERFA_GENERATION_ENABLED } from "@/lib/cerfa";
 
 type Partner = { id: string; name: string; category: string | null; address: string | null; valuation_mode?: string | null; fiche: Record<string, unknown> | null; cities: { name: string } | { name: string }[] | null };
 type Form = Company & { amount: string; kg: string; dateFrom: string; dateTo: string };
@@ -362,6 +363,7 @@ export default function CerfaGeneratorPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  if (!CERFA_GENERATION_ENABLED) return <p className="text-[13.5px] text-[var(--slate)]">La génération de Cerfa dans l&apos;appli est en pause : la comptabilité dépose ses Cerfa dans <Link href="/comptabilite" className="font-bold underline">le suivi des Cerfa</Link>.</p>;
   if (!ready) return <div className="py-10 text-center text-[13px] text-[var(--slate)]">Chargement…</div>;
   if (!allowed) return <p className="text-[13.5px] text-[var(--slate)]">Le générateur de Cerfa est réservé à la Comptabilité et au Superadmin.</p>;
 

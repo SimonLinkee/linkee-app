@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCity } from "@/components/admin/CityContext";
 import CerfaReceiptActions, { type Notice } from "@/components/admin/CerfaReceiptActions";
 import { isSuper } from "@/lib/roles";
-import { CERFA_STATUS_LABEL, CERFA_STATUS_STYLE, fmtEuro, openCerfa, type CerfaStatus } from "@/lib/cerfa";
+import { CERFA_STATUS_LABEL, CERFA_STATUS_STYLE, fmtEuro, openCerfa, type CerfaStatus, CERFA_GENERATION_ENABLED } from "@/lib/cerfa";
 import { loadReceipts, RECEIPT_STATE, receiptState, type Receipt } from "@/lib/cerfaReceipts";
 
 type Request = { id: string; total_value: number | string; status: CerfaStatus; created_at: string; cerfa_path: string | null; cerfa_name: string | null; period_start?: string | null; period_end?: string | null };
@@ -56,7 +56,7 @@ export default function PartnerCerfaAdmin({ partnerId }: { partnerId: string }) 
     <div className="mb-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
       <div className="mb-2 flex flex-wrap items-center gap-3">
         <h3 className="font-display text-[15px] font-extrabold text-[var(--navy)]">Cerfa du partenaire</h3>
-        {canIssue && <Link href={`/comptabilite/generateur?partenaire=${partnerId}`} className="ml-auto rounded-[40px] bg-[#eb6834] px-4 py-2 font-display text-[12.5px] font-black text-white">Générer un CERFA</Link>}
+        {CERFA_GENERATION_ENABLED && canIssue && <Link href={`/comptabilite/generateur?partenaire=${partnerId}`} className="ml-auto rounded-[40px] bg-[#eb6834] px-4 py-2 font-display text-[12.5px] font-black text-white">Générer un CERFA</Link>}
       </div>
       {notice && <div role="status" className={`mb-2 rounded-xl px-3.5 py-2.5 text-[12.5px] font-semibold ${notice.ok ? "bg-[var(--good-bg)] text-[var(--good)]" : "bg-[var(--critical-bg)] text-[var(--critical)]"}`}>{notice.text}</div>}
       {lines === null && <p className="text-[12.5px] text-[var(--slate)]">Chargement…</p>}
@@ -67,7 +67,7 @@ export default function PartnerCerfaAdmin({ partnerId }: { partnerId: string }) 
             <span className="min-w-[180px] flex-1 font-semibold break-all text-[var(--navy)]">{l.title}</span>
             <span className="font-display font-black text-[var(--navy)]">{fmtEuro(l.amount)}</span>
             <span className="rounded-[40px] px-2 py-px text-[10.5px] font-bold" style={{ background: l.badge.bg, color: l.badge.fg }}>{l.badge.label}</span>
-            {l.receipt ? (
+            {l.receipt && CERFA_GENERATION_ENABLED ? (
               <CerfaReceiptActions receipt={l.receipt} onDone={(n) => { setNotice(n); setVersion((v) => v + 1); }} />
             ) : l.path ? (
               <button type="button" onClick={() => openCerfa(supabase, l.path!).catch((e) => setNotice({ ok: false, text: (e as Error).message }))} className="font-bold text-[#2a78d6]">Télécharger</button>

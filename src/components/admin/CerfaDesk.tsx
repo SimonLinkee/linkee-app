@@ -7,7 +7,7 @@ import Link from "next/link";
 import { isSuper } from "@/lib/roles";
 import { openDocument } from "@/lib/documents";
 import { cerfaDatePart, cerfaFileName, readOrderNumber } from "@/lib/cerfaName";
-import { CERFA_STATUS_LABEL, CERFA_STATUS_STYLE, cerfaPeriodPhrase, cerfaAutoSendOf, cerfaDefaultRecipient, cerfaRecipients, cerfaTargets, defaultCerfaMessage, fmtEuro, fmtLongDate, areEmails, openCerfa, type CerfaMailRow, type CerfaRecipient, type CerfaStatus } from "@/lib/cerfa";
+import { CERFA_STATUS_LABEL, CERFA_STATUS_STYLE, cerfaPeriodPhrase, cerfaAutoSendOf, cerfaDefaultRecipient, cerfaRecipients, cerfaTargets, defaultCerfaMessage, fmtEuro, fmtLongDate, areEmails, openCerfa, type CerfaMailRow, type CerfaRecipient, type CerfaStatus, CERFA_GENERATION_ENABLED } from "@/lib/cerfa";
 
 type Rel<T> = T | T[] | null;
 type Row = {
@@ -329,7 +329,7 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
   return (
     <div>
       <div className="mb-4">
-        {canIssue && !compact && (
+        {CERFA_GENERATION_ENABLED && canIssue && !compact && (
           <Link href="/comptabilite/generateur" className="float-right ml-4 flex items-center gap-2 rounded-[40px] bg-[#eb6834] px-6 py-3 font-display text-[15px] font-black text-white shadow-[var(--shadow)] hover:opacity-90">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d="M7 3 H14 L19 8 V21 H7 Z" /><path d="M14 3 V8 H19" /><path d="M13 12 V18 M10 15 H16" /></svg>
             Générateur de CERFA
@@ -653,9 +653,9 @@ export default function CerfaDesk({ compact = false }: { compact?: boolean }) {
                 )}
 
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {r.status === "generee" && (canIssue
+                  {r.status === "generee" && (canIssue && CERFA_GENERATION_ENABLED
                     ? <Link href="/comptabilite/generateur#recus" className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--panel-fg)]">Relire et valider</Link>
-                    : <span className="text-[12px] text-[var(--slate)]">Préparé par la comptabilité, en attente de sa validation.</span>)}
+                    : <span className="text-[12px] text-[var(--slate)]">{CERFA_GENERATION_ENABLED ? "Préparé par la comptabilité, en attente de sa validation." : "Reçu préparé avec le générateur, actuellement en pause."}</span>)}
                   {r.status === "soumise" && (
                     <>
                       <button type="button" disabled={busy} onClick={() => review(r.id, "validee")} className="rounded-[40px] bg-[var(--navy-deep)] px-4 py-2 font-display text-[12.5px] font-bold text-[var(--panel-fg)] disabled:opacity-50">Valider</button>

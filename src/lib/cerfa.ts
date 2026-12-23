@@ -100,6 +100,10 @@ export function cerfaRecipients(fiche: Record<string, unknown> | null | undefine
   return out;
 }
 
+// EN PAUSE (décision de Simon, 23/12/2026) : l'appli ne PRODUIT aucun Cerfa, la comptabilité dépose les siens.
+// Repasser à true pour réafficher le générateur (/comptabilite/generateur) et la validation des reçus générés.
+export const CERFA_GENERATION_ENABLED: boolean = false;
+
 /** Réglage d'envoi automatique d'une fiche : le Cerfa part par mail dès que la comptabilité l'a déposé, quelle que soit la fréquence (ponctuel compris). Activé par défaut, sauf si désactivé sur la fiche. */
 export function cerfaAutoSendOf(fiche: Record<string, unknown> | null | undefined): { enabled: boolean; to: string } {
   const explicit = fiche?.cerfaAutoSend;
